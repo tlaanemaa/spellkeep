@@ -1,0 +1,19 @@
+{
+  "name": "Spellkeep — Roguelike Tower Defense",
+  "short_name": "Spellkeep",
+  "description": "2D medieval-fantasy roguelike tower defense with procedural maps, branching towers, royal spells, and relic decrees.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d1321",
+  "theme_color": "#0d1321",
+  "icons": [
+    {
+      "src": "./crest.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}
