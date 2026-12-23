@@ -37,12 +37,14 @@
 }
 
 html,
-body,
-#app {
-  width: 100vw;
-  height: 100dvh;
+body {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
   overflow: hidden;
-  background: var(--bg-void);
+  overscroll-behavior: none;
+  background: var(--bg-panel);
   color: var(--text-main);
   font-family: var(--font-ui);
   font-size: 14px;
@@ -54,6 +56,33 @@ body,
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   touch-action: none;
+}
+
+#app {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-panel);
+}
+
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html,
+  body {
+    height: 100%;
+    height: 100vh;
+    height: 100lvh;
+  }
+
+  #app,
+  .game-shell,
+  .title-overlay {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
 }
 
 button,
@@ -101,13 +130,14 @@ button:disabled {
    ============================================================================ */
 
 .game-shell {
+  position: fixed;
+  inset: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
-  width: 100vw;
-  height: 100dvh;
-  background: radial-gradient(circle at 50% 35%, #162038 0%, #0d1321 75%);
-  position: relative;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-panel);
   overflow: hidden;
 }
 
@@ -118,9 +148,9 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: clamp(4px, 1.5vw, 8px);
   padding: calc(env(safe-area-inset-top) + 4px) calc(env(safe-area-inset-right) + 8px) 5px calc(env(safe-area-inset-left) + 8px);
-  background: linear-gradient(180deg, rgba(17, 24, 39, 0.98) 0%, rgba(15, 22, 36, 0.94) 100%);
+  background: linear-gradient(180deg, #111827 0%, rgba(15, 22, 36, 0.96) 100%);
   border-bottom: 1px solid var(--border-gold);
   box-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
   z-index: 20;
@@ -130,7 +160,7 @@ button:disabled {
 .hud-stats {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: clamp(3px, 1.2vw, 6px);
   min-width: 0;
   flex: 1;
 }
@@ -138,12 +168,12 @@ button:disabled {
 .stat-pill {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 4px 6px;
+  gap: clamp(2px, 0.8vw, 4px);
+  padding: clamp(3px, 1vw, 5px) clamp(5px, 1.6vw, 8px);
   border-radius: 8px;
   background: rgba(24, 33, 53, 0.9);
   border: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: clamp(11px, 3vw, 12.5px);
   font-weight: 700;
   white-space: nowrap;
   position: relative;
@@ -151,7 +181,7 @@ button:disabled {
 }
 
 .stat-pill .icon-svg {
-  font-size: 13px;
+  font-size: clamp(12px, 3.2vw, 14px);
 }
 
 .stat-pill.lives {
@@ -194,13 +224,13 @@ button:disabled {
 .stat-pill.wave {
   color: var(--parchment);
   border-color: rgba(241, 230, 204, 0.24);
-  font-size: 11.5px;
+  font-size: clamp(10.5px, 2.8vw, 12px);
 }
 
 .hud-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: clamp(3px, 1vw, 5px);
   flex-shrink: 0;
 }
 
@@ -209,14 +239,14 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 34px;
-  height: 34px;
-  padding: 0 7px;
+  min-width: clamp(34px, 9.2vw, 38px);
+  height: clamp(34px, 9.2vw, 38px);
+  padding: 0 clamp(5px, 1.6vw, 8px);
   border-radius: 8px;
   background: var(--bg-panel-elevated);
   border: 1px solid var(--border-subtle);
   color: var(--text-main);
-  font-size: 12px;
+  font-size: clamp(11px, 3vw, 12.5px);
   font-weight: 800;
 }
 
@@ -246,7 +276,7 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #0b101c;
+  background: #131e24;
 }
 
 #game-canvas {
@@ -612,9 +642,9 @@ button:disabled {
 .control-dock {
   grid-column: 1;
   grid-row: 3;
-  background: linear-gradient(180deg, #131c30 0%, #0f1626 100%);
+  background: linear-gradient(180deg, #131c30 0%, var(--bg-panel) 100%);
   border-top: 1px solid var(--border-gold);
-  padding: 6px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 6px) calc(env(safe-area-inset-left) + 8px);
+  padding: 6px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 8px);
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -626,12 +656,13 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  width: 100%;
 }
 
 .spell-strip {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  gap: clamp(4px, 1.3vw, 6px);
 }
 
 .spell-btn {
@@ -640,8 +671,8 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  min-height: 36px;
-  padding: 4px 7px;
+  min-height: 44px;
+  padding: 4px clamp(6px, 1.8vw, 9px);
   border-radius: 9px;
   background: linear-gradient(180deg, #1b2742 0%, #141e34 100%);
   border: 1px solid rgba(79, 195, 247, 0.28);
@@ -687,13 +718,13 @@ button:disabled {
 }
 
 .spell-icon {
-  font-size: 16px;
+  font-size: clamp(15px, 4vw, 17px);
   display: inline-flex;
   align-items: center;
 }
 
 .spell-name {
-  font-size: 11px;
+  font-size: clamp(10.5px, 2.8vw, 12px);
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
@@ -703,7 +734,7 @@ button:disabled {
 .spell-cost-badge {
   position: relative;
   z-index: 1;
-  font-size: 10.5px;
+  font-size: clamp(10px, 2.6vw, 11px);
   font-weight: 800;
   color: #7dd3fc;
   background: rgba(14, 116, 144, 0.25);
@@ -721,16 +752,16 @@ button:disabled {
 .tower-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 5px;
+  gap: clamp(4px, 1.3vw, 6px);
 }
 
 .tower-btn {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 4px 7px;
+  gap: clamp(5px, 1.5vw, 7px);
+  min-height: 46px;
+  padding: 4px clamp(6px, 1.8vw, 8px);
   border-radius: 10px;
   background: linear-gradient(180deg, #1c2740 0%, #141d31 100%);
   border: 1px solid var(--border-subtle);
@@ -766,7 +797,7 @@ button:disabled {
 }
 
 .tower-btn-icon {
-  font-size: 20px;
+  font-size: clamp(18px, 4.8vw, 22px);
   color: var(--tower-accent, var(--gold-bright));
   display: inline-flex;
   align-items: center;
@@ -783,7 +814,7 @@ button:disabled {
 }
 
 .tower-btn-name {
-  font-size: 11px;
+  font-size: clamp(10.5px, 2.8vw, 12px);
   font-weight: 700;
   color: var(--text-main);
   white-space: nowrap;
@@ -792,7 +823,7 @@ button:disabled {
 }
 
 .tower-btn-cost {
-  font-size: 10.5px;
+  font-size: clamp(10px, 2.6vw, 11px);
   font-weight: 800;
   color: var(--gold-bright);
 }
@@ -809,6 +840,7 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  width: 100%;
 }
 
 .inspector-header {
@@ -1006,7 +1038,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 10px;
   border-radius: 9px;
   background: var(--bg-card);
@@ -1029,7 +1061,7 @@ button:disabled {
 
 .inspector-aura-chip {
   flex: 1;
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 10px;
   border-radius: 9px;
   background: rgba(212, 166, 74, 0.1);
@@ -1049,7 +1081,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 12px;
   border-radius: 9px;
   background: rgba(239, 83, 80, 0.14);
@@ -1068,19 +1100,157 @@ button:disabled {
 }
 
 /* ============================================================================
+   Responsive Portrait Variants (Compact Phones & Portrait Tablets)
+   ============================================================================ */
+
+/* Portrait phones: anchor Wave Banner & Boss Bar in the dedicated thumb-zone strip below the board */
+@media (orientation: portrait) {
+  .wave-banner {
+    top: auto;
+    bottom: 8px;
+  }
+
+  .boss-bar-overlay {
+    top: auto;
+    bottom: 10px;
+  }
+
+  .hint-pill {
+    top: auto;
+    bottom: 10px;
+  }
+}
+
+/* Compact portrait phones (e.g. 360x640, iPhone SE 375x667): tighten bars to maximize battlefield space */
+@media (orientation: portrait) and (max-height: 700px) {
+  .top-bar {
+    min-height: 40px;
+    padding: calc(env(safe-area-inset-top) + 3px) calc(env(safe-area-inset-right) + 6px) 4px calc(env(safe-area-inset-left) + 6px);
+  }
+
+  .hud-icon-btn {
+    min-width: 32px;
+    height: 32px;
+  }
+
+  .control-dock {
+    padding: 4px calc(env(safe-area-inset-right) + 6px) calc(env(safe-area-inset-bottom) + 6px) calc(env(safe-area-inset-left) + 6px);
+    gap: 4px;
+  }
+
+  .dock-default {
+    gap: 4px;
+  }
+
+  .spell-btn {
+    min-height: 36px;
+    padding: 3px 6px;
+  }
+
+  .tower-btn {
+    min-height: 42px;
+    padding: 3px 6px;
+  }
+
+  .wave-banner {
+    bottom: 6px;
+    padding: 6px 8px;
+  }
+
+  .send-wave-btn {
+    min-height: 36px;
+    padding: 0 10px;
+  }
+}
+
+/* Very narrow portrait screens (e.g. Android 360px): prevent top bar stat overflow */
+@media (orientation: portrait) and (max-width: 374px) {
+  .top-bar {
+    gap: 4px;
+    padding-left: calc(env(safe-area-inset-left) + 6px);
+    padding-right: calc(env(safe-area-inset-right) + 6px);
+  }
+
+  .stat-pill {
+    padding: 3px 4px;
+    font-size: 10.5px;
+  }
+
+  .hud-icon-btn {
+    min-width: 31px;
+    height: 31px;
+    padding: 0 5px;
+  }
+}
+
+/* Portrait tablets (e.g. iPad 768x1024): keep dock full-bleed dark slate while centering controls cleanly */
+@media (orientation: portrait) and (min-width: 600px) {
+  .top-bar {
+    padding-left: max(calc(env(safe-area-inset-left) + 14px), calc(50% - 300px));
+    padding-right: max(calc(env(safe-area-inset-right) + 14px), calc(50% - 300px));
+    min-height: 52px;
+  }
+
+  .stat-pill {
+    padding: 5px 10px;
+    font-size: 13px;
+  }
+
+  .hud-icon-btn {
+    min-width: 40px;
+    height: 40px;
+  }
+
+  .control-dock {
+    padding-top: 8px;
+    padding-bottom: calc(env(safe-area-inset-bottom) + 10px);
+  }
+
+  .dock-default,
+  .dock-inspector {
+    max-width: 560px;
+    margin: 0 auto;
+    gap: 7px;
+  }
+
+  .spell-btn {
+    min-height: 46px;
+    padding: 5px 10px;
+  }
+
+  .tower-btn {
+    min-height: 52px;
+    padding: 6px 10px;
+  }
+
+  .wave-banner,
+  .boss-bar-overlay {
+    width: min(420px, calc(100% - 24px));
+  }
+}
+
+/* ============================================================================
    Landscape & Desktop 2-Pane Layout
    ============================================================================ */
 
 @media (orientation: landscape) and (min-width: 640px) {
   .game-shell {
-    grid-template-columns: minmax(0, 1fr) clamp(268px, 34vw, 316px);
+    grid-template-columns: minmax(0, 1fr) calc(clamp(268px, 34vw, 316px) + env(safe-area-inset-right));
     grid-template-rows: auto minmax(0, 1fr);
   }
 
   .stage-area {
     grid-column: 1;
     grid-row: 1 / 3;
-    padding-left: env(safe-area-inset-left);
+  }
+
+  .wave-banner,
+  .boss-bar-overlay {
+    top: calc(env(safe-area-inset-top) + 8px);
+  }
+
+  .hint-pill {
+    bottom: calc(env(safe-area-inset-bottom) + 10px);
   }
 
   .top-bar {
@@ -1113,6 +1283,7 @@ button:disabled {
   }
 
   .hud-icon-btn {
+    min-width: 0;
     height: 36px;
   }
 
@@ -1137,7 +1308,7 @@ button:disabled {
   }
 
   .spell-btn {
-    min-height: 38px;
+    min-height: 40px;
     padding: 5px 9px;
   }
 
@@ -1156,33 +1327,16 @@ button:disabled {
   }
 }
 
-/* Portrait phones: anchor Wave Banner & Boss Bar in the dedicated thumb-zone strip below the board */
-@media (orientation: portrait) {
-  .wave-banner {
-    top: auto;
-    bottom: 8px;
-  }
-
-  .boss-bar-overlay {
-    top: auto;
-    bottom: 10px;
-  }
-
-  .hint-pill {
-    top: auto;
-    bottom: 10px;
-  }
-}
-
-/* Compact phone landscape (e.g. iPhone 13 mini 812x375): fit HUD + 3 spells + all 6 towers with zero scroll */
+/* Compact phone landscape (e.g. iPhone 13 mini 812x375, iPhone 15 Pro 852x393): fit HUD + 3 spells + all 6 towers with zero scroll & zero truncation */
 @media (orientation: landscape) and (max-height: 460px) {
   .game-shell {
-    grid-template-columns: minmax(0, 1fr) clamp(268px, 38vw, 310px);
+    grid-template-columns: minmax(0, 1fr) calc(clamp(264px, 36vw, 304px) + env(safe-area-inset-right));
   }
 
   .top-bar {
+    min-height: 0;
     gap: 4px;
-    padding: calc(env(safe-area-inset-top) + 5px) calc(env(safe-area-inset-right) + 8px) 5px 8px;
+    padding: calc(env(safe-area-inset-top) + 4px) calc(env(safe-area-inset-right) + 8px) 4px 8px;
   }
 
   .hud-stats {
@@ -1201,11 +1355,11 @@ button:disabled {
   }
 
   .control-dock {
-    padding: 6px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 6px) 8px;
+    padding: 5px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 5px) 8px;
   }
 
   .dock-default {
-    gap: 6px;
+    gap: 5px;
   }
 
   .spell-strip {
@@ -1214,12 +1368,17 @@ button:disabled {
   }
 
   .spell-btn {
-    min-height: 32px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 42px;
     padding: 3px 4px;
     gap: 2px;
+    text-align: center;
   }
 
   .spell-btn-left {
+    justify-content: center;
     gap: 3px;
   }
 
@@ -1228,12 +1387,12 @@ button:disabled {
   }
 
   .spell-name {
-    font-size: 9.8px;
+    font-size: 10px;
   }
 
   .spell-cost-badge {
     font-size: 9.5px;
-    padding: 1px 4px;
+    padding: 0.5px 5px;
   }
 
   .tower-grid {
@@ -1259,9 +1418,19 @@ button:disabled {
   }
 }
 
-@media (orientation: landscape) and (min-width: 1024px) {
+/* Landscape tablets (iPad 1024x768) & Desktop (1280x800, 1920x1080) */
+@media (orientation: landscape) and (min-width: 1024px) and (min-height: 500px) {
   .game-shell {
-    grid-template-columns: minmax(0, 1fr) 334px;
+    grid-template-columns: minmax(0, 1fr) calc(clamp(320px, 24vw, 368px) + env(safe-area-inset-right));
+  }
+
+  .top-bar {
+    gap: 8px;
+    padding: calc(env(safe-area-inset-top) + 10px) calc(env(safe-area-inset-right) + 12px) 10px 12px;
+  }
+
+  .control-dock {
+    padding: 10px calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 10px) 12px;
   }
 
   .tower-btn {
@@ -1293,18 +1462,20 @@ button:disabled {
 .title-overlay {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: 40;
   background:
     radial-gradient(circle at 50% 12%, rgba(212, 166, 74, 0.16) 0%, transparent 48%),
     radial-gradient(circle at 50% 100%, rgba(56, 189, 248, 0.1) 0%, transparent 45%),
-    linear-gradient(180deg, #0b1120 0%, #10192d 55%, #0a0f1c 100%);
+    linear-gradient(180deg, #111827 0%, #10192d 55%, #111827 100%);
   overflow-y: auto;
   touch-action: pan-y;
   -webkit-overflow-scrolling: touch;
   padding:
     calc(env(safe-area-inset-top) + 16px)
     calc(env(safe-area-inset-right) + 14px)
-    calc(env(safe-area-inset-bottom) + 22px)
+    calc(env(safe-area-inset-bottom) + 24px)
     calc(env(safe-area-inset-left) + 14px);
   display: flex;
   justify-content: center;
@@ -1629,6 +1800,8 @@ button:disabled {
 .modal-backdrop {
   position: fixed;
   inset: 0;
+  width: 100%;
+  height: 100%;
   z-index: 60;
   background: rgba(6, 10, 20, 0.78);
   backdrop-filter: blur(6px);

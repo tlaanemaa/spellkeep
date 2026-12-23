@@ -50,7 +50,7 @@ const MAX_RINGS = 40;
 const MAX_SLASHES = 20;
 const MAX_PILLARS = 16;
 const MAX_CRATERS = 24;
-const AMBIENT_COUNT = 34;
+const AMBIENT_COUNT = 44;
 
 const ENEMY_FRAME_MAP: Record<EnemyType, string> = {
   goblin: 'enemy_goblin',
@@ -94,9 +94,9 @@ const BIOME_BACKDROP: Record<
   BiomeId,
   { bg: number; outer: number; border: number; innerGlow: number }
 > = {
-  emerald: { bg: 0x111c12, outer: 0x1a2d1b, border: 0x2a4526, innerGlow: 0x76b852 },
-  ashen: { bg: 0x140e16, outer: 0x221726, border: 0x3b2636, innerGlow: 0xe86e33 },
-  frostpeak: { bg: 0x101c29, outer: 0x1a2e42, border: 0x355370, innerGlow: 0x73cfff },
+  emerald: { bg: 0x2c4b23, outer: 0x3b632d, border: 0x4b7739, innerGlow: 0x76b852 },
+  ashen: { bg: 0x241d26, outer: 0x322835, border: 0x473645, innerGlow: 0xe86e33 },
+  frostpeak: { bg: 0x628099, outer: 0x7a99b2, border: 0x9ab7cc, innerGlow: 0x73cfff },
 };
 
 const TOWER_MUZZLE_COLOR: Record<TowerType, number> = {
@@ -465,9 +465,8 @@ export class GameRenderer {
   private pillarSprites: Sprite[] = [];
   private particleSprites: Sprite[] = [];
 
-  // Layer 5: Living Atmosphere (Cloud Shadows + Biome Ambient Particles)
+  // Layer 5: Living Atmosphere (Full-Canvas Cloud Shadows + Biome Ambient Particles)
   private layer5Atmosphere: Container | null = null;
-  private atmosphereMask: Graphics | null = null;
   private cloudShadows: CloudShadow[] = [];
   private ambientMotes: AmbientParticle[] = [];
   private ambientSprites: Sprite[] = [];
@@ -525,7 +524,7 @@ export class GameRenderer {
         preference: 'webgl',
         autoStart: false,
         backgroundAlpha: 1,
-        backgroundColor: 0x0e1410,
+        backgroundColor: 0x2c4b23,
       });
 
       if (this.destroyed) {
@@ -694,23 +693,23 @@ export class GameRenderer {
     }
     this.worldContainer.addChild(this.layer4Vfx);
 
-    // Layer 5 — Living Atmosphere (Board-clipped cloud shadows + ambient biome particles)
+    // Layer 5 — Full-Canvas Living Atmosphere (Unclipped cloud shadows + ambient biome particles)
     this.layer5Atmosphere = new Container();
-    this.atmosphereMask = new Graphics();
-    this.worldContainer.addChild(this.atmosphereMask);
-    this.layer5Atmosphere.mask = this.atmosphereMask;
     this.worldContainer.addChild(this.layer5Atmosphere);
 
-    // 4 drifting cloud shadow sprites
+    // 5 drifting cloud shadow sprites spanning the full canvas
+    const bounds = this.getVisibleWorldBounds();
+    const spanW = Math.max(GRID_COLS, bounds.maxX - bounds.minX) + 4;
+    const spanH = Math.max(GRID_ROWS, bounds.maxY - bounds.minY) + 4;
     this.cloudShadows = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       const sp = new Sprite(this.tex.cloud);
       sp.anchor.set(0.5);
       sp.alpha = 0.12;
       this.layer5Atmosphere.addChild(sp);
       this.cloudShadows.push({
-        x: (i * 2.9 + 1.1) % (GRID_COLS + 4) - 2,
-        y: (i * 3.4 + 1.5) % (GRID_ROWS + 4) - 2,
+        x: bounds.minX - 2 + ((i * 3.3 + 1.1) % spanW),
+        y: bounds.minY - 2 + ((i * 3.7 + 1.5) % spanH),
         vx: 0.22 + (i % 3) * 0.06,
         vy: 0.1 + (i % 2) * 0.04,
         scaleX: 2.6 + (i % 3) * 0.75,
@@ -768,6 +767,16 @@ export class GameRenderer {
   // Exact Public API (100% Compatible with src/main.ts)
   // ---------------------------------------------------------------------------
 
+  private getVisibleWorldBounds(): { minX: number; maxX: number; minY: number; maxY: number } {
+    const ts = Math.max(1, this.tileSize);
+    return {
+      minX: -this.boardX / ts,
+      maxX: (this.cssWidth - this.boardX) / ts,
+      minY: -this.boardY / ts,
+      maxY: (this.cssHeight - this.boardY) / ts,
+    };
+  }
+
   private updateLayoutMetrics(cssWidth: number, cssHeight: number, dpr?: number): boolean {
     const safeW = Math.max(120, Math.floor(cssWidth));
     const safeH = Math.max(160, Math.floor(cssHeight));
@@ -778,27 +787,45 @@ export class GameRenderer {
     );
 
     const newTileSize = Math.max(12, Math.floor(Math.min(safeW / GRID_COLS, safeH / GRID_ROWS)));
+    const newBoardWidth = newTileSize * GRID_COLS;
+    const newBoardHeight = newTileSize * GRID_ROWS;
+    const newBoardX = Math.floor((safeW - newBoardWidth) / 2);
+
+    // Smart multi-aspect vertical placement:
+    // Tall portrait phones get breathing room above the Dark Portal + lush open meadow below for HUD
+    const extraH = safeH - newBoardHeight;
+    let newBoardY: number;
+    if (safeH > safeW && extraH >= 110) {
+      newBoardY = Math.min(Math.floor(extraH * 0.22), Math.floor(newTileSize * 0.7));
+    } else if (safeH > safeW && extraH >= 70) {
+      newBoardY = 8;
+    } else {
+      newBoardY = Math.floor(extraH / 2);
+    }
+
     const changed =
       safeW !== this.cssWidth ||
       safeH !== this.cssHeight ||
       resolvedDpr !== this.dpr ||
-      newTileSize !== this.tileSize;
+      newTileSize !== this.tileSize ||
+      newBoardX !== this.boardX ||
+      newBoardY !== this.boardY;
 
     this.cssWidth = safeW;
     this.cssHeight = safeH;
     this.dpr = resolvedDpr;
     this.tileSize = newTileSize;
-    this.boardWidth = newTileSize * GRID_COLS;
-    this.boardHeight = newTileSize * GRID_ROWS;
-    this.boardX = Math.floor((safeW - this.boardWidth) / 2);
-    // Portrait thumb-zone polish: anchor near top so bottom HUD never obscures Dark Portal
-    const extraH = safeH - this.boardHeight;
-    this.boardY = extraH >= 80 && safeH > safeW ? 8 : Math.floor(extraH / 2);
+    this.boardWidth = newBoardWidth;
+    this.boardHeight = newBoardHeight;
+    this.boardX = newBoardX;
+    this.boardY = newBoardY;
 
     return changed;
   }
 
   resize(cssWidth: number, cssHeight: number, dpr?: number): void {
+    const prevW = this.cssWidth;
+    const prevH = this.cssHeight;
     const changed = this.updateLayoutMetrics(cssWidth, cssHeight, dpr);
 
     if (this.ready && this.app) {
@@ -818,6 +845,21 @@ export class GameRenderer {
       this.backdropDirty = true;
       for (const a of this.enemyActors.values()) a.lastHpRatio = -1;
       for (const a of this.knightActors.values()) a.lastHpRatio = -1;
+
+      // Re-spread full-canvas atmosphere motes & clouds if viewport aspect/size shifted noticeably
+      if (
+        Math.abs(this.cssWidth - prevW) > 48 ||
+        Math.abs(this.cssHeight - prevH) > 48
+      ) {
+        this.initAmbientData();
+        const b = this.getVisibleWorldBounds();
+        const spanW = Math.max(GRID_COLS, b.maxX - b.minX) + 4;
+        const spanH = Math.max(GRID_ROWS, b.maxY - b.minY) + 4;
+        for (let i = 0; i < this.cloudShadows.length; i++) {
+          this.cloudShadows[i].x = b.minX - 2 + ((i * 3.3 + 1.1) % spanW);
+          this.cloudShadows[i].y = b.minY - 2 + ((i * 3.7 + 1.5) % spanH);
+        }
+      }
     }
   }
 
@@ -1216,15 +1258,24 @@ export class GameRenderer {
     }
     this.beams.length = write;
 
-    // Update drifting cloud shadows
+    // Update drifting cloud shadows across full visible canvas bounds
+    const bounds = this.getVisibleWorldBounds();
+    const cloudMinX = bounds.minX - 3.2;
+    const cloudMaxX = bounds.maxX + 3.2;
+    const cloudMinY = bounds.minY - 2.6;
+    const cloudMaxY = bounds.maxY + 2.6;
     for (const c of this.cloudShadows) {
       c.x += c.vx * safeDt;
       c.y += c.vy * safeDt;
-      if (c.x > GRID_COLS + 3.2) c.x = -3.2;
-      if (c.y > GRID_ROWS + 2.6) c.y = -2.6;
+      if (c.x > cloudMaxX) c.x = cloudMinX;
+      if (c.y > cloudMaxY) c.y = cloudMinY;
     }
 
-    // Update biome ambient particles
+    // Update biome ambient particles across full visible canvas edge-to-edge
+    const moteMinX = bounds.minX - 0.5;
+    const moteMaxX = bounds.maxX + 0.5;
+    const moteMinY = bounds.minY - 0.5;
+    const moteMaxY = bounds.maxY + 0.5;
     const biomeId = this.biome?.id ?? 'emerald';
     for (const m of this.ambientMotes) {
       if (biomeId === 'emerald') {
@@ -1237,10 +1288,10 @@ export class GameRenderer {
         m.x += (m.vx + Math.sin(this.effectTime * 1.5 + m.phase) * 0.22) * safeDt;
         m.y += m.vy * safeDt;
       }
-      if (m.x < -0.3) m.x = GRID_COLS + 0.3;
-      if (m.x > GRID_COLS + 0.3) m.x = -0.3;
-      if (m.y < -0.3) m.y = GRID_ROWS + 0.3;
-      if (m.y > GRID_ROWS + 0.3) m.y = -0.3;
+      if (m.x < moteMinX) m.x = moteMaxX;
+      if (m.x > moteMaxX) m.x = moteMinX;
+      if (m.y < moteMinY) m.y = moteMaxY;
+      if (m.y > moteMaxY) m.y = moteMinY;
     }
   }
 
@@ -1349,13 +1400,20 @@ export class GameRenderer {
 
   private initAmbientData(): void {
     const biomeId = this.biome?.id ?? 'emerald';
+    const bounds = this.getVisibleWorldBounds();
+    const spanX = Math.max(GRID_COLS, bounds.maxX - bounds.minX);
+    const spanY = Math.max(GRID_ROWS, bounds.maxY - bounds.minY);
     this.ambientMotes = [];
     for (let i = 0; i < AMBIENT_COUNT; i++) {
+      const rx = ((i * 0.381966 + 0.17) % 1);
+      const ry = ((i * 0.618034 + 0.29) % 1);
+      const x = bounds.minX + rx * spanX;
+      const y = bounds.minY + ry * spanY;
       if (biomeId === 'emerald') {
         const isLeaf = i % 3 === 0;
         this.ambientMotes.push({
-          x: ((i * 1.73 + 0.4) % GRID_COLS),
-          y: ((i * 2.41 + 0.7) % GRID_ROWS),
+          x,
+          y,
           vx: isLeaf ? 0.26 + (i % 4) * 0.05 : (i % 2 === 0 ? 0.08 : -0.08),
           vy: isLeaf ? 0.18 + (i % 3) * 0.04 : -0.04 + (i % 3) * 0.03,
           size: isLeaf ? 0.14 : 0.18 + (i % 3) * 0.05,
@@ -1365,8 +1423,8 @@ export class GameRenderer {
         });
       } else if (biomeId === 'ashen') {
         this.ambientMotes.push({
-          x: ((i * 1.91 + 0.2) % GRID_COLS),
-          y: ((i * 2.13 + 0.3) % GRID_ROWS),
+          x,
+          y,
           vx: 0.14 - (i % 4) * 0.07,
           vy: -(0.42 + (i % 5) * 0.14),
           size: 0.14 + (i % 3) * 0.05,
@@ -1376,8 +1434,8 @@ export class GameRenderer {
         });
       } else {
         this.ambientMotes.push({
-          x: ((i * 1.67 + 0.5) % GRID_COLS),
-          y: ((i * 2.29 + 0.1) % GRID_ROWS),
+          x,
+          y,
           vx: 0.34 + (i % 4) * 0.09,
           vy: 0.62 + (i % 5) * 0.15,
           size: 0.12 + (i % 3) * 0.04,
@@ -1401,37 +1459,12 @@ export class GameRenderer {
     const w = this.cssWidth;
     const h = this.cssHeight;
 
-    g.clear();
-    // Deep biome-toned background filling entire canvas
-    g.rect(0, 0, w, h).fill({ color: colors.bg, alpha: 1 });
-
-    // Soft ambient biome wash behind the playfield
-    g.ellipse(
-      this.boardX + this.boardWidth * 0.5,
-      this.boardY + this.boardHeight * 0.45,
-      this.boardWidth * 0.72,
-      this.boardHeight * 0.65,
-    ).fill({ color: colors.outer, alpha: 0.82 });
-
-    // Sculpted recessed frame directly around the board
-    const pad = 4;
-    g.roundRect(
-      this.boardX - pad,
-      this.boardY - pad,
-      this.boardWidth + pad * 2,
-      this.boardHeight + pad * 2,
-      8,
-    )
-      .fill({ color: 0x070a09, alpha: 0.7 })
-      .stroke({ width: 1.5, color: colors.border, alpha: 0.85 });
-
-    // Update atmosphere board mask
-    if (this.atmosphereMask) {
-      this.atmosphereMask.clear();
-      this.atmosphereMask
-        .rect(0, 0, this.boardWidth, this.boardHeight)
-        .fill({ color: 0xffffff, alpha: 1 });
+    // Seamless biome-matched safety fill behind full-bleed terrain (zero black slivers under camera shake)
+    if (this.app) {
+      this.app.renderer.background.color = colors.bg;
     }
+    g.clear();
+    g.rect(0, 0, w, h).fill({ color: colors.bg, alpha: 1 });
 
     this.backdropDirty = false;
   }
@@ -1439,8 +1472,23 @@ export class GameRenderer {
   private rebuildTerrainIfNeeded(): void {
     if (!this.terrainDirty || !this.map || !this.biome || !this.terrainSprite) return;
 
-    const bakeRes = Math.min(this.dpr, 2);
-    const offscreen = bakeTerrainCanvas(this.map, this.biome, this.tileSize, bakeRes);
+    // Oversize baked terrain slightly beyond viewport so even max camera shake never reveals an edge
+    const shakeBleed = 12;
+    const bakeW = this.cssWidth + shakeBleed * 2;
+    const bakeH = this.cssHeight + shakeBleed * 2;
+    const maxDim = Math.max(bakeW, bakeH, 1);
+    const bakeRes = Math.min(this.dpr, 2, 4096 / maxDim);
+
+    const offscreen = bakeTerrainCanvas(
+      this.map,
+      this.biome,
+      bakeW,
+      bakeH,
+      this.boardX + shakeBleed,
+      this.boardY + shakeBleed,
+      this.tileSize,
+      bakeRes,
+    );
 
     // Destroy previous terrain texture cleanly to prevent GPU memory leaks
     if (this.terrainTexture) {
@@ -1455,9 +1503,9 @@ export class GameRenderer {
     });
     this.terrainTexture = new Texture({ source });
     this.terrainSprite.texture = this.terrainTexture;
-    this.terrainSprite.position.set(0, 0);
-    this.terrainSprite.width = this.boardWidth;
-    this.terrainSprite.height = this.boardHeight;
+    this.terrainSprite.position.set(-this.boardX - shakeBleed, -this.boardY - shakeBleed);
+    this.terrainSprite.width = bakeW;
+    this.terrainSprite.height = bakeH;
 
     this.terrainDirty = false;
   }
@@ -1581,36 +1629,50 @@ export class GameRenderer {
       this.createSwayingTree(wx, wy, treeFrame, sc, flip);
     };
 
-    // Left & Right edge forest fringe (plus deeper outer treeline on wider viewports!)
-    const extraSideRows = this.boardX >= ts * 0.65 ? 2 : 1;
+    // Left & Right edge forest fringe (scales smoothly to lush multi-row flanks on iPad / Desktop / Ultrawide!)
+    const sideTiles = this.boardX / ts;
+    const bottomSpare = this.cssHeight - (this.boardY + this.boardHeight);
+    const extraSideRows =
+      sideTiles >= 0.45 ? Math.min(6, Math.max(2, Math.ceil(sideTiles / 0.85) + 1)) : 1;
+    const flankMinRow = this.boardY >= ts * 0.45 ? -1 : 0;
+    const flankMaxRow = bottomSpare >= ts * 0.65 ? GRID_ROWS : GRID_ROWS - 1;
     let borderIdx = 0;
+
     for (let layer = 0; layer < extraSideRows; layer++) {
-      const xOffset = layer === 0 ? 0.52 : 1.18;
-      for (let r = 0; r < GRID_ROWS; r++) {
-        // Left border
-        if (hash2d(r, 100 + layer, seedNum) > 0.26) {
-          const jitterX = (hash2d(r, 110 + layer, seedNum) - 0.5) * 0.16;
-          const jitterY = (hash2d(r, 120 + layer, seedNum) - 0.5) * 0.42;
-          placeBorderTree(-xOffset + jitterX, r + 0.65 + jitterY, borderIdx++, 1.32);
+      const xOffset = layer === 0 ? (sideTiles < 0.45 ? 0.58 : 0.52) : 0.52 + layer * 0.84;
+      if (layer > 0 && xOffset > sideTiles + 0.9) break;
+      const densityCutoff = layer === 0 ? 0.26 : 0.34;
+      const layerScale = 1.28 + Math.min(layer, 3) * 0.05;
+
+      for (let r = flankMinRow; r <= flankMaxRow; r++) {
+        // Left flank
+        if (hash2d(r, 100 + layer * 17, seedNum) > densityCutoff) {
+          const jitterX = (hash2d(r, 110 + layer * 17, seedNum) - 0.5) * 0.24;
+          const jitterY = (hash2d(r, 120 + layer * 17, seedNum) - 0.5) * 0.44;
+          placeBorderTree(-xOffset + jitterX, r + 0.65 + jitterY, borderIdx++, layerScale);
         }
-        // Right border
-        if (hash2d(r, 200 + layer, seedNum) > 0.26) {
-          const jitterX = (hash2d(r, 210 + layer, seedNum) - 0.5) * 0.16;
-          const jitterY = (hash2d(r, 220 + layer, seedNum) - 0.5) * 0.42;
-          placeBorderTree(GRID_COLS + xOffset + jitterX, r + 0.65 + jitterY, borderIdx++, 1.32);
+        // Right flank
+        if (hash2d(r, 200 + layer * 17, seedNum) > densityCutoff) {
+          const jitterX = (hash2d(r, 210 + layer * 17, seedNum) - 0.5) * 0.24;
+          const jitterY = (hash2d(r, 220 + layer * 17, seedNum) - 0.5) * 0.44;
+          placeBorderTree(GRID_COLS + xOffset + jitterX, r + 0.65 + jitterY, borderIdx++, layerScale);
         }
       }
     }
 
-    // Top-corner framing boughs (only when viewport has top headroom, staying well clear of Dark Portal!)
-    if (this.boardY >= ts * 0.42) {
+    // Top-corner framing boughs (when viewport has top headroom, staying well clear of Dark Portal!)
+    if (this.boardY >= ts * 0.45) {
+      const topY = -Math.min(0.28, (this.boardY / ts) * 0.26);
       for (let c = 0; c < GRID_COLS; c++) {
         if (Math.abs(c - map.portalTile.col) <= 1) continue;
         if (map.tiles[0][c] === 'road') continue;
-        if (hash2d(c, 300, seedNum) > 0.48) {
+        // Favor outer left/right corners cleanly on portrait while framing the upper verge
+        const isCorner = c <= 1 || c >= GRID_COLS - 2;
+        const threshold = isCorner ? 0.3 : 0.54;
+        if (hash2d(c, 300, seedNum) > threshold) {
           placeBorderTree(
             c + 0.5 + (hash2d(c, 301, seedNum) - 0.5) * 0.25,
-            -0.12,
+            topY,
             borderIdx++,
             1.18,
           );
@@ -1618,8 +1680,10 @@ export class GameRenderer {
       }
     }
 
-    // Bottom corner framing trees (only on landscape viewports with spare bottom margin, never protruding into portrait UI strip!)
-    const bottomSpare = this.cssHeight - (this.boardY + this.boardHeight);
+    // Bottom corner framing trees:
+    // - Landscape with spare bottom margin: classic corner framing
+    // - Tall portrait phones with tall bottom meadow (>= 1.4 tiles): 1–2 subtle trees tucked strictly
+    //   into the far outer bottom-left/bottom-right edges so the center Wave Banner & Castle stay wide open!
     if (this.cssWidth > this.cssHeight && bottomSpare >= ts * 0.65) {
       for (const c of [0, 1, GRID_COLS - 2, GRID_COLS - 1]) {
         if (Math.abs(c - map.gateTile.col) <= 1) continue;
@@ -1631,6 +1695,21 @@ export class GameRenderer {
             1.26,
           );
         }
+      }
+    } else if (this.cssHeight >= this.cssWidth && bottomSpare >= ts * 1.4) {
+      const deepY = GRID_ROWS + Math.min(1.65, (bottomSpare / ts) * 0.64);
+      const farEdges: Array<{ wx: number; seedCol: number }> = [
+        { wx: 0.1, seedCol: 10 },
+        { wx: GRID_COLS - 0.1, seedCol: 20 },
+      ];
+      for (const edge of farEdges) {
+        if (Math.abs(edge.wx - (map.gateTile.col + 0.5)) < 2.1) continue;
+        placeBorderTree(
+          edge.wx + (hash2d(edge.seedCol, 410, seedNum) - 0.5) * 0.14,
+          deepY + (hash2d(edge.seedCol, 411, seedNum) - 0.5) * 0.18,
+          borderIdx++,
+          1.16,
+        );
       }
     }
 

@@ -742,14 +742,23 @@ class SpellkeepApp {
       requestAnimationFrame(() => this.resizeCanvas());
     };
 
+    const scheduleSettledResize = () => {
+      scheduleResize();
+      window.setTimeout(() => this.resizeCanvas(), 80);
+      window.setTimeout(() => this.resizeCanvas(), 300);
+    };
+
     window.addEventListener('resize', scheduleResize);
     window.visualViewport?.addEventListener('resize', scheduleResize);
+
+    window.addEventListener('pageshow', () => {
+      scheduleSettledResize();
+    });
 
     window.addEventListener('orientationchange', () => {
       // Brief pause grace window so monsters don't leak during screen rotation
       this.orientationPauseUntil = performance.now() + 360;
-      scheduleResize();
-      window.setTimeout(() => this.resizeCanvas(), 180);
+      scheduleSettledResize();
     });
 
     if (typeof ResizeObserver !== 'undefined') {
@@ -760,19 +769,24 @@ class SpellkeepApp {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
         this.persistRun();
+      } else if (document.visibilityState === 'visible') {
+        scheduleSettledResize();
       }
     });
 
     window.addEventListener('pagehide', () => {
       this.persistRun();
     });
+
+    // Ensure iOS standalone PWA cold start picks up final settled full-screen dimensions
+    scheduleSettledResize();
   }
 
   private resizeCanvas(): void {
     const rect = this.hud.stageEl.getBoundingClientRect();
-    const w = Math.max(1, Math.floor(rect.width));
-    const h = Math.max(1, Math.floor(rect.height));
-    if (w === this.stageWidth && h === this.stageHeight) return;
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    if (Math.abs(w - this.stageWidth) < 1 && Math.abs(h - this.stageHeight) < 1) return;
     this.stageWidth = w;
     this.stageHeight = h;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
