@@ -13,6 +13,7 @@ import {
 } from './game/storage.ts';
 import {
   type BiomeId,
+  type DifficultyId,
   type GamePhase,
   type GridCoord,
   type SpellId,
@@ -49,9 +50,11 @@ interface SpellkeepDebugHandle {
     score: number;
     seed: string | null;
     biome: BiomeId | null;
+    difficulty: DifficultyId | null;
     towerCount: number;
     enemyCount: number;
     decreeCount: number;
+    combosTriggered: number;
     interaction: RenderOverlayState;
   };
 }
@@ -74,6 +77,7 @@ class SpellkeepApp {
 
   private speed: 1 | 2 | 3;
   private soundMuted: boolean;
+  private difficulty: DifficultyId;
 
   // Interactive overlay state
   private placementMode: TowerType | null = null;
@@ -100,10 +104,15 @@ class SpellkeepApp {
     const settings = loadSettings();
     this.speed = settings.speed;
     this.soundMuted = settings.soundMuted;
+    this.difficulty = settings.difficulty;
     this.sound = new SoundEngine(this.soundMuted);
 
     this.hud = new HudController(root, {
-      onStartNewRun: (biome, seed) => this.startNewRun(biome, seed),
+      onStartNewRun: (biome, seed, difficulty) => this.startNewRun(biome, seed, difficulty),
+      onSelectDifficulty: (difficulty) => {
+        this.difficulty = difficulty;
+        saveSettings({ difficulty });
+      },
       onResumeSavedRun: () => this.resumeSavedRun(),
       onToggleSpeed: () => this.cycleSpeed(),
       onToggleSound: () => this.toggleSound(),
@@ -134,7 +143,7 @@ class SpellkeepApp {
     this.exposeDebugHandle();
 
     // Show Title Screen on boot
-    this.hud.showTitleScreen(loadActiveRun(), loadHighScores());
+    this.hud.showTitleScreen(loadActiveRun(), loadHighScores(), this.difficulty);
     this.resizeCanvas();
     this.syncHud();
 
@@ -145,11 +154,15 @@ class SpellkeepApp {
   // Run Lifecycle
   // ---------------------------------------------------------------------------
 
-  private startNewRun(biome: BiomeId, seed: string): void {
+  private startNewRun(biome: BiomeId, seed: string, difficulty?: DifficultyId): void {
     this.sound.unlock();
     this.sound.playUiClick();
 
-    this.engine = new GameEngine(seed, biome);
+    const chosenDifficulty = difficulty ?? this.difficulty;
+    this.difficulty = chosenDifficulty;
+    saveSettings({ difficulty: chosenDifficulty });
+
+    this.engine = new GameEngine(seed, biome, chosenDifficulty);
     this.renderer.setMap(this.engine.map, this.engine.biomeConfig);
 
     this.screen = 'game';
@@ -170,7 +183,7 @@ class SpellkeepApp {
     const saved = loadActiveRun();
     if (!saved || saved.phase === 'defeat') {
       this.sound.playUiError();
-      this.hud.showTitleScreen(null, loadHighScores());
+      this.hud.showTitleScreen(null, loadHighScores(), this.difficulty);
       return;
     }
 
@@ -195,7 +208,7 @@ class SpellkeepApp {
 
   private restartCurrentSeed(): void {
     if (!this.engine) return;
-    this.startNewRun(this.engine.biome, this.engine.seed);
+    this.startNewRun(this.engine.biome, this.engine.seed, this.engine.difficulty);
   }
 
   private returnToTitle(): void {
@@ -207,7 +220,7 @@ class SpellkeepApp {
     this.paused = false;
     this.clearInteractionState();
     this.hud.closeCodex();
-    this.hud.showTitleScreen(loadActiveRun(), loadHighScores());
+    this.hud.showTitleScreen(loadActiveRun(), loadHighScores(), this.difficulty);
     this.syncHud();
   }
 
@@ -255,7 +268,7 @@ class SpellkeepApp {
       this.persistRun();
       this.hud.openCodex('run', true, this.engine);
     } else {
-      this.hud.openCodex('guide', false, null);
+      this.hud.openCodex('towers', false, null);
     }
     this.syncHud();
   }
@@ -857,6 +870,7 @@ class SpellkeepApp {
         this.engine.score,
         this.engine.seed,
         true,
+        this.engine.difficulty,
       );
       this.persistRun();
     }
@@ -870,6 +884,7 @@ class SpellkeepApp {
         this.engine.score,
         this.engine.seed,
         false,
+        this.engine.difficulty,
       );
       clearActiveRun();
     }
@@ -932,9 +947,11 @@ class SpellkeepApp {
         score: this.engine?.score ?? 0,
         seed: this.engine?.seed ?? null,
         biome: this.engine?.biome ?? null,
+        difficulty: this.engine?.difficulty ?? null,
         towerCount: this.engine?.towers.length ?? 0,
         enemyCount: this.engine?.enemies.length ?? 0,
         decreeCount: this.engine?.decrees.length ?? 0,
+        combosTriggered: this.engine?.stats.combosTriggered ?? 0,
         interaction: this.getOverlayState(),
       }),
     };

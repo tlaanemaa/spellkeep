@@ -2,10 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   BIOMES,
   DECREES,
+  DIFFICULTIES,
   ENEMIES,
   GRID_COLS,
   GRID_ROWS,
   GameEngine,
+  SAVE_STATE_VERSION,
+  SYMBIOSIS_LIST,
   TOWERS,
   countPathTurns,
   generateMap,
@@ -55,6 +58,37 @@ function findAdjacentGrass(engine: GameEngine, minOrthoRoads = 1): { col: number
   throw new Error('No buildable grass found');
 }
 
+function findAdjacentGrassPair(
+  engine: GameEngine,
+  avoidNodes = true,
+): [{ col: number; row: number }, { col: number; row: number }] {
+  for (let r = 1; r < GRID_ROWS - 1; r++) {
+    for (let c = 0; c < GRID_COLS - 1; c++) {
+      if (
+        engine.canBuild(c, r) &&
+        engine.canBuild(c + 1, r) &&
+        (!avoidNodes || (!engine.getSpecialNode(c, r) && !engine.getSpecialNode(c + 1, r)))
+      ) {
+        return [
+          { col: c, row: r },
+          { col: c + 1, row: r },
+        ];
+      }
+    }
+  }
+  for (let r = 1; r < GRID_ROWS - 1; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      if (engine.canBuild(c, r) && engine.canBuild(c, r + 1)) {
+        return [
+          { col: c, row: r },
+          { col: c, row: r + 1 },
+        ];
+      }
+    }
+  }
+  throw new Error('No adjacent grass pair found');
+}
+
 describe('Procedural Map Generator Invariants', () => {
   it('satisfies all path, node, and tile invariants across 100 seeds × 3 biomes', () => {
     const biomes: BiomeId[] = ['emerald', 'ashen', 'frostpeak'];
@@ -74,7 +108,6 @@ describe('Procedural Map Generator Invariants', () => {
         expect(countPathTurns(map.pathTiles)).toBeGreaterThanOrEqual(4);
         expect(isValidNonAdjacentPath(map.pathTiles, minLen, 40, 4)).toBe(true);
 
-        // Special nodes: 3-4, all on grass, distinct
         expect(map.specialNodes.length).toBeGreaterThanOrEqual(3);
         expect(map.specialNodes.length).toBeLessThanOrEqual(4);
         const nodeKeys = new Set<string>();
@@ -85,7 +118,6 @@ describe('Procedural Map Generator Invariants', () => {
           nodeKeys.add(key);
         }
 
-        // Blocked tiles: 4-7
         let blockedCount = 0;
         for (let r = 0; r < GRID_ROWS; r++) {
           for (let c = 0; c < GRID_COLS; c++) {
@@ -95,7 +127,6 @@ describe('Procedural Map Generator Invariants', () => {
         expect(blockedCount).toBeGreaterThanOrEqual(4);
         expect(blockedCount).toBeLessThanOrEqual(7);
 
-        // Smooth polyline monotonic distances & valid sampling
         expect(map.totalPathLength).toBeGreaterThan(minLen - 2);
         for (let j = 1; j < map.polyline.length; j++) {
           expect(map.polyline[j].dist).toBeGreaterThan(map.polyline[j - 1].dist);
@@ -118,34 +149,77 @@ describe('Procedural Map Generator Invariants', () => {
   });
 });
 
-describe('Towers, Upgrades, Selling & Auras', () => {
-  it('builds, upgrades through Lv2 and Tier-3 A/B, and refunds 75% on sell for all 6 towers', () => {
+describe('5-Tier Tower Progression, Upgrades, Stat Deltas & Auras', () => {
+  it('builds and upgrades through Lv1 → Lv2 → Lv3 → Lv4A/B → Lv5A/B (Mythic) and refunds 75% on sell for all 6 towers', () => {
     const types: TowerType[] = ['watchtower', 'arcane', 'bombard', 'frost', 'barracks', 'sunforge'];
 
     for (const type of types) {
+      const def = TOWERS[type];
+      expect(def.damageSummary.length).toBeGreaterThan(4);
+      expect(def.strengths.length).toBeGreaterThanOrEqual(2);
+      expect(def.comboHint.length).toBeGreaterThan(5);
+
       for (const branch of ['A', 'B'] as const) {
         const engine = new GameEngine('VALE-1234', 'emerald');
-        engine.gold = 2000;
+        engine.gold = 5000;
         const pos = findAdjacentGrass(engine);
-        const tower = engine.buildTower(type, pos.col, pos.row);
-        expect(tower).not.toBeNull();
-        expect(tower!.level).toBe(1);
+        const tower = engine.buildTower(type, pos.col, pos.row)!;
+        expect(tower.level).toBe(1);
 
-        expect(engine.upgradeTower(tower!.id)).toBe(true);
-        expect(tower!.level).toBe(2);
+        // Lv1 -> Lv2
+        const opts2 = engine.getUpgradeOptions(tower.id);
+        expect(opts2.length).toBe(1);
+        expect(opts2[0].targetLevel).toBe(2);
+        expect(opts2[0].statDeltas.length).toBeGreaterThan(0);
+        expect(engine.upgradeTower(tower.id)).toBe(true);
+        expect(tower.level).toBe(2);
+        expect(tower.branch).toBeNull();
 
-        expect(engine.upgradeTower(tower!.id, branch)).toBe(true);
-        expect(tower!.level).toBe(3);
-        expect(tower!.branch).toBe(branch);
+        // Lv2 -> Lv3
+        const opts3 = engine.getUpgradeOptions(tower.id);
+        expect(opts3.length).toBe(1);
+        expect(opts3[0].targetLevel).toBe(3);
+        expect(opts3[0].statDeltas.length).toBeGreaterThan(0);
+        expect(engine.upgradeTower(tower.id)).toBe(true);
+        expect(tower.level).toBe(3);
+        expect(tower.branch).toBeNull();
+
+        // Lv3 -> Lv4 (Branch A/B)
+        const opts4 = engine.getUpgradeOptions(tower.id);
+        expect(opts4.length).toBe(2);
+        expect(opts4[0].targetLevel).toBe(4);
+        expect(opts4[0].branch).toBe('A');
+        expect(opts4[1].branch).toBe('B');
+        expect(opts4[0].statDeltas.length).toBeGreaterThan(0);
+        expect(opts4[1].statDeltas.length).toBeGreaterThan(0);
+        expect(engine.upgradeTower(tower.id, branch)).toBe(true);
+        expect(tower.level).toBe(4);
+        expect(tower.branch).toBe(branch);
+
+        // Lv4 -> Lv5 (Mythic Ascension automatically ascends current branch)
+        const opts5 = engine.getUpgradeOptions(tower.id);
+        expect(opts5.length).toBe(1);
+        expect(opts5[0].targetLevel).toBe(5);
+        expect(opts5[0].branch).toBe(branch);
+        expect(opts5[0].isMythic).toBe(true);
+        expect(opts5[0].statDeltas.length).toBeGreaterThan(0);
+        expect(engine.upgradeTower(tower.id)).toBe(true);
+        expect(tower.level).toBe(5);
+        expect(tower.branch).toBe(branch);
+
+        // Maxed out
+        expect(engine.getUpgradeOptions(tower.id)).toEqual([]);
+        expect(engine.upgradeTower(tower.id)).toBe(false);
 
         const expectedInvested =
-          TOWERS[type].lv1.cost +
-          TOWERS[type].lv2.cost +
-          (branch === 'A' ? TOWERS[type].lv3A.cost : TOWERS[type].lv3B.cost);
-        expect(tower!.totalInvestedGold).toBe(expectedInvested);
+          def.lv1.cost +
+          def.lv2.cost +
+          def.lv3.cost +
+          (branch === 'A' ? def.lv4A.cost + def.lv5A.cost : def.lv4B.cost + def.lv5B.cost);
+        expect(tower.totalInvestedGold).toBe(expectedInvested);
 
         const goldBeforeSell = engine.gold;
-        const refund = engine.sellTower(tower!.id);
+        const refund = engine.sellTower(tower.id);
         expect(refund).toBe(Math.round(expectedInvested * 0.75));
         expect(engine.gold).toBe(goldBeforeSell + refund);
         expect(engine.towers.length).toBe(0);
@@ -153,46 +227,361 @@ describe('Towers, Upgrades, Selling & Auras', () => {
     }
   });
 
-  it('applies Sun Forge aura and Power Node buffs to effective tower stats', () => {
+  it('applies Sun Forge aura and upgrades up to Lv5A Solstice Citadel', () => {
     const engine = new GameEngine('VALE-2025', 'emerald');
-    engine.gold = 2000;
+    engine.gold = 3000;
+    const [spotA, spotB] = findAdjacentGrassPair(engine, true);
 
-    // Find two adjacent buildable grass tiles
-    let spotA: { col: number; row: number } | null = null;
-    let spotB: { col: number; row: number } | null = null;
-    outer: for (let r = 1; r < GRID_ROWS - 1; r++) {
-      for (let c = 0; c < GRID_COLS - 1; c++) {
-        if (
-          engine.canBuild(c, r) &&
-          engine.canBuild(c + 1, r) &&
-          !engine.getSpecialNode(c, r) &&
-          !engine.getSpecialNode(c + 1, r)
-        ) {
-          spotA = { col: c, row: r };
-          spotB = { col: c + 1, row: r };
-          break outer;
-        }
-      }
-    }
-    expect(spotA).not.toBeNull();
-    expect(spotB).not.toBeNull();
-
-    const watch = engine.buildTower('watchtower', spotA!.col, spotA!.row)!;
+    const watch = engine.buildTower('watchtower', spotA.col, spotA.row)!;
     const baseStats = engine.getEffectiveTowerStats(watch);
 
-    const forge = engine.buildTower('sunforge', spotB!.col, spotB!.row)!;
+    const forge = engine.buildTower('sunforge', spotB.col, spotB.row)!;
     const buffedStats = engine.getEffectiveTowerStats(watch);
 
     expect(buffedStats.damage).toBeGreaterThan(baseStats.damage);
     expect(buffedStats.fireRate).toBeGreaterThan(baseStats.fireRate);
     expect(buffedStats.buffs).toContain('Sun Forge Aura');
+    expect(buffedStats.symbiosisNames).toContain('Solar Marksmen');
 
-    // Upgrade Sun Forge to Lv3A Warbanner Sanctum for even stronger aura
-    engine.upgradeTower(forge.id);
-    engine.upgradeTower(forge.id, 'A');
+    engine.upgradeTower(forge.id); // Lv2
+    engine.upgradeTower(forge.id); // Lv3
+    engine.upgradeTower(forge.id, 'A'); // Lv4A Warbanner
+    engine.upgradeTower(forge.id); // Lv5A Solstice Citadel
     const maxBuffed = engine.getEffectiveTowerStats(watch);
     expect(maxBuffed.damage).toBeGreaterThan(buffedStats.damage);
-    expect(maxBuffed.critChance).toBeGreaterThan(baseStats.critChance);
+    expect(maxBuffed.critChance).toBeGreaterThan(buffedStats.critChance);
+  });
+});
+
+describe('8 Tower Symbiosis Combos (Proximity, Preview & Live Combat)', () => {
+  it('defines all 8 unique Symbiosis combos and previews/activates by proximity', () => {
+    expect(SYMBIOSIS_LIST.length).toBe(8);
+    const engine = new GameEngine('VALE-4100', 'emerald');
+    engine.gold = 2000;
+    const [spotA, spotB] = findAdjacentGrassPair(engine, true);
+
+    const arcane = engine.buildTower('arcane', spotA.col, spotA.row)!;
+    const preview = engine.previewSymbiosisAt('frost', spotB.col, spotB.row);
+    expect(preview.length).toBe(1);
+    expect(preview[0].def.id).toBe('stormfrost');
+    expect(preview[0].partnerTowerId).toBe(arcane.id);
+
+    const frost = engine.buildTower('frost', spotB.col, spotB.row)!;
+    expect(engine.getActiveSymbiosisLinks().length).toBe(1);
+    expect(engine.getActiveSymbiosisLinks()[0].id).toBe('stormfrost');
+    expect(engine.getTowerSymbiosis(arcane.id).length).toBe(1);
+    expect(engine.getEffectiveTowerStats(arcane).symbiosisNames).toContain('Stormfrost Conduit');
+    expect(engine.getEffectiveTowerStats(frost).slowDuration).toBeCloseTo(
+      TOWERS.frost.lv1.slowDuration * 1.15,
+      2,
+    );
+
+    // Selling removes link
+    engine.sellTower(frost.id);
+    expect(engine.getActiveSymbiosisLinks().length).toBe(0);
+    expect(engine.getEffectiveTowerStats(arcane).symbiosisNames).toEqual([]);
+  });
+
+  it('procs Stormfrost Conduit (+45% Cryo-Lightning & +2 arcs) and Shatterburst Siege (+75% & splinters)', () => {
+    // 1. Stormfrost Conduit
+    const eng1 = new GameEngine('VALE-4101', 'emerald');
+    eng1.gold = 3000;
+    const [a1, b1] = findAdjacentGrassPair(eng1, true);
+    const arc = eng1.buildTower('arcane', a1.col, a1.row)!;
+    eng1.buildTower('frost', b1.col, b1.row)!;
+    eng1.upgradeTower(arc.id); // Lv2
+    eng1.upgradeTower(arc.id); // Lv3
+    eng1.upgradeTower(arc.id, 'A'); // Lv4A Stormcaller (base 5 chains + 2 Stormfrost = 7!)
+    expect(eng1.getEffectiveTowerStats(arc).chainTargets).toBe(7);
+
+    // Non-chain Arcane bolt +45% Cryo-Lightning on Chilled enemy
+    const chilled = eng1.spawnEnemy('goblin', 10, 1, 5);
+    chilled.slowTimer = 3.0;
+    const dmg = eng1.applyDamage(chilled, 100, 'magic', { hasStormfrost: true });
+    expect(dmg).toBeCloseTo(145, 1);
+    expect(eng1.stats.combosTriggered).toBeGreaterThan(0);
+
+    // 2. Shatterburst Siege
+    const eng2 = new GameEngine('VALE-4102', 'emerald');
+    eng2.gold = 2000;
+    eng2.phase = 'wave';
+    const [a2, b2] = findAdjacentGrassPair(eng2, true);
+    const bomb = eng2.buildTower('bombard', a2.col, a2.row)!;
+    eng2.buildTower('frost', b2.col, b2.row)!;
+    expect(eng2.hasTowerSymbiosis(bomb.id, 'shatterburst')).toBe(true);
+
+    const frozenTarget = eng2.spawnEnemy('ogre', 2, 1, 8);
+    frozenTarget.freezeTimer = 2.5;
+    const shatterDmg = eng2.applyDamage(frozenTarget, 100, 'physical', {
+      hasShatterburst: true,
+      sourceTowerId: bomb.id,
+    });
+    // ogre armor 0.24 => 76 * 1.75 = 133
+    expect(shatterDmg).toBeCloseTo(100 * (1 - frozenTarget.armor) * 1.75, 1);
+
+    // Test piercing ice splinters on Bombard projectile impact
+    const bystander = eng2.spawnEnemy('goblin', 5, 1, 8.2);
+    bystander.x = frozenTarget.x + 1.3;
+    bystander.y = frozenTarget.y;
+    const hpBefore = bystander.hp;
+    eng2.projectiles.push({
+      id: 'test_shell',
+      kind: 'shell',
+      sourceTowerId: bomb.id,
+      x: frozenTarget.x,
+      y: frozenTarget.y,
+      startX: bomb.col + 0.5,
+      startY: bomb.row + 0.5,
+      targetX: frozenTarget.x,
+      targetY: frozenTarget.y,
+      targetEnemyId: frozenTarget.id,
+      speed: 20,
+      progress: 0.99,
+      arcHeight: 1.0,
+      damage: 80,
+      damageType: 'physical',
+      splashRadius: 0.6, // narrow splash so bystander is ONLY hit by 1.6-tile ice splinters!
+      critChance: 0,
+      critMult: 1.75,
+      armorPierce: 0,
+      pierceCount: 0,
+      slowFactor: 0,
+      slowDuration: 0,
+      frostZoneDuration: 0,
+      markDuration: 0,
+      markBonus: 0,
+      markSpread: false,
+      poisonDps: 0,
+      poisonPctHp: 0,
+      poisonDuration: 0,
+      igniteBurnDps: 0,
+      igniteBurnDuration: 0,
+      burnDps: 0,
+      burnDuration: 0,
+      burnRadius: 0,
+      stunDuration: 0,
+      armorShred: 0,
+      armorShredDuration: 0,
+      warpChance: 0,
+      warpDistance: 0,
+      magicResistStrip: 0,
+      rimeAmpBonus: 0,
+      frostbiteDps: 0,
+      isTwinBolt: false,
+      hasStormfrost: false,
+      hasShatterburst: true,
+      hasVenomfire: false,
+    });
+    eng2.update(0.05);
+    expect(bystander.hp).toBeLessThan(hpBefore);
+    expect(bystander.slowTimer).toBeGreaterThan(0);
+    expect(eng2.stats.combosTriggered).toBeGreaterThan(0);
+  });
+
+  it('procs Venomfire Volley, Solar Marksmen (+2g on crit), and Astral Prism (Mark +15% & spread on death)', () => {
+    // Venomfire Volley
+    const eng = new GameEngine('VALE-4103', 'emerald');
+    eng.gold = 3000;
+    eng.phase = 'wave';
+    const [a, b] = findAdjacentGrassPair(eng, true);
+    const watch = eng.buildTower('watchtower', a.col, a.row)!;
+    const baseWatchDmg = eng.getEffectiveTowerStats(watch).damage;
+    const bomb = eng.buildTower('bombard', b.col, b.row)!;
+    expect(eng.hasTowerSymbiosis(watch.id, 'venomfire')).toBe(true);
+    expect(eng.getEffectiveTowerStats(watch).damage).toBeCloseTo(baseWatchDmg * 1.2, 1);
+
+    // Blaze Detonation on burning enemy
+    const burningFoe = eng.spawnEnemy('ogre', 2, 1, 7);
+    burningFoe.burnTimer = 3.0;
+    burningFoe.burnDps = 15;
+    const hpStart = burningFoe.hp;
+    eng.projectiles.push({
+      id: 'test_vf_shell',
+      kind: 'shell',
+      sourceTowerId: bomb.id,
+      x: burningFoe.x,
+      y: burningFoe.y,
+      startX: bomb.col + 0.5,
+      startY: bomb.row + 0.5,
+      targetX: burningFoe.x,
+      targetY: burningFoe.y,
+      targetEnemyId: burningFoe.id,
+      speed: 20,
+      progress: 0.99,
+      arcHeight: 1.0,
+      damage: 100,
+      damageType: 'physical',
+      splashRadius: 1.2,
+      critChance: 0,
+      critMult: 1.75,
+      armorPierce: 0,
+      pierceCount: 0,
+      slowFactor: 0,
+      slowDuration: 0,
+      frostZoneDuration: 0,
+      markDuration: 0,
+      markBonus: 0,
+      markSpread: false,
+      poisonDps: 0,
+      poisonPctHp: 0,
+      poisonDuration: 0,
+      igniteBurnDps: 0,
+      igniteBurnDuration: 0,
+      burnDps: 0,
+      burnDuration: 0,
+      burnRadius: 0,
+      stunDuration: 0,
+      armorShred: 0,
+      armorShredDuration: 0,
+      warpChance: 0,
+      warpDistance: 0,
+      magicResistStrip: 0,
+      rimeAmpBonus: 0,
+      frostbiteDps: 0,
+      isTwinBolt: false,
+      hasStormfrost: false,
+      hasShatterburst: false,
+      hasVenomfire: true,
+    });
+    eng.update(0.05);
+    // Physical shell + Blaze Detonation bonus AoE burst
+    expect(hpStart - burningFoe.hp).toBeGreaterThan(100);
+    expect(eng.stats.combosTriggered).toBeGreaterThan(0);
+
+    // Solar Marksmen: +18% range, +15% crit, +2g per crit
+    const eng2 = new GameEngine('VALE-4104', 'emerald');
+    eng2.gold = 2000;
+    const [a2, b2] = findAdjacentGrassPair(eng2, true);
+    const w2 = eng2.buildTower('watchtower', a2.col, a2.row)!;
+    const baseRng = eng2.getEffectiveTowerStats(w2).range;
+    eng2.buildTower('sunforge', b2.col, b2.row)!;
+    const smStats = eng2.getEffectiveTowerStats(w2);
+    expect(smStats.range).toBeCloseTo(baseRng * 1.18, 2);
+    expect(smStats.critChance).toBeCloseTo(TOWERS.watchtower.lv1.critChance + 0.15, 2);
+
+    const goldBefore = eng2.gold;
+    const dummy = eng2.spawnEnemy('ogre', 2, 1, 6);
+    eng2.applyDamage(dummy, 50, 'physical', {
+      critChance: 1.0,
+      critMult: 2.0,
+      sourceTowerId: w2.id,
+    });
+    expect(eng2.gold).toBe(goldBefore + 2);
+
+    // Astral Prism: +15% Mark bonus (0.2 -> 0.35) & spreads on death
+    const eng3 = new GameEngine('VALE-4105', 'emerald');
+    eng3.gold = 2000;
+    const [a3, b3] = findAdjacentGrassPair(eng3, true);
+    const arc3 = eng3.buildTower('arcane', a3.col, a3.row)!;
+    eng3.buildTower('sunforge', b3.col, b3.row)!;
+    expect(eng3.getEffectiveTowerStats(arc3).markBonus).toBeCloseTo(0.35, 2);
+
+    const dying = eng3.spawnEnemy('goblin', 1, 1, 6);
+    const neighbor = eng3.spawnEnemy('orc', 2, 1, 6.5);
+    dying.markTimer = 3.5;
+    dying.markBonus = 0.35;
+    dying.markSpread = true;
+    eng3.applyDamage(dying, 999, 'true');
+    expect(neighbor.markTimer).toBeGreaterThan(3.0);
+    expect(neighbor.markBonus).toBeCloseTo(0.35, 2);
+  });
+
+  it('procs Runic Aegis, Solar Inquisition, and Frostguard Wall on Barracks knights', () => {
+    // Runic Aegis: +35% HP + 30% magic reflect
+    const eng1 = new GameEngine('VALE-4106', 'emerald');
+    eng1.gold = 2000;
+    const [a1, b1] = findAdjacentGrassPair(eng1, true);
+    const bar1 = eng1.buildTower('barracks', a1.col, a1.row)!;
+    const baseHp = eng1.getEffectiveTowerStats(bar1).knightHp;
+    eng1.buildTower('arcane', b1.col, b1.row)!;
+    expect(eng1.getEffectiveTowerStats(bar1).knightHp).toBe(Math.round(baseHp * 1.35));
+    const knight1 = eng1.knights.find((k) => k.towerId === bar1.id)!;
+    expect(knight1.runicAegis).toBe(true);
+
+    // Trigger enemy strike -> reflects 30% magic damage
+    const attacker = eng1.spawnEnemy('orc', 2, 1, 5);
+    attacker.engagedKnightId = knight1.id;
+    knight1.engagedEnemyId = attacker.id;
+    const attHpBefore = attacker.hp;
+    eng1['enemyStrikeKnight'](attacker, knight1, 40);
+    expect(attacker.hp).toBeCloseTo(attHpBefore - 12, 1);
+
+    // Solar Inquisition: +35% melee dmg + heal 8% Max HP on nearby enemy death
+    const eng2 = new GameEngine('VALE-4107', 'emerald');
+    eng2.gold = 2000;
+    const [a2, b2] = findAdjacentGrassPair(eng2, true);
+    const bar2 = eng2.buildTower('barracks', a2.col, a2.row)!;
+    const baseDmg2 = eng2.getEffectiveTowerStats(bar2).knightDamage;
+    eng2.buildTower('sunforge', b2.col, b2.row)!;
+    // Includes both Sun Forge aura (+12%) and Solar Inquisition (+35%)
+    expect(eng2.getEffectiveTowerStats(bar2).knightDamage).toBeGreaterThan(baseDmg2 * 1.35);
+    const knight2 = eng2.knights.find((k) => k.towerId === bar2.id)!;
+    expect(knight2.solarInquisition).toBe(true);
+    knight2.hp = knight2.maxHp * 0.5;
+    const nearbyGob = eng2.spawnEnemy('goblin', 1, 1, 5);
+    nearbyGob.x = knight2.x + 0.5;
+    nearbyGob.y = knight2.y;
+    const hpBeforeHeal = knight2.hp;
+    eng2.applyDamage(nearbyGob, 999, 'true');
+    expect(knight2.hp).toBeCloseTo(hpBeforeHeal + knight2.maxHp * 0.08, 1);
+
+    // Frostguard Wall: engaged enemy takes +20% extra damage from towers
+    const eng3 = new GameEngine('VALE-4108', 'emerald');
+    eng3.gold = 2000;
+    const [a3, b3] = findAdjacentGrassPair(eng3, true);
+    const bar3 = eng3.buildTower('barracks', a3.col, a3.row)!;
+    eng3.buildTower('frost', b3.col, b3.row)!;
+    const knight3 = eng3.knights.find((k) => k.towerId === bar3.id)!;
+    expect(knight3.frostguard).toBe(true);
+
+    const target3 = eng3.spawnEnemy('goblin', 10, 1, 5);
+    target3.frostguardTimer = 1.0;
+    const dmgWithFrostguard = eng3.applyDamage(target3, 100, 'magic', {
+      sourceTowerId: bar3.id,
+    });
+    expect(dmgWithFrostguard).toBeCloseTo(120, 1);
+  });
+});
+
+describe('Difficulty Modes & Elite Champions', () => {
+  it('applies Squire, Knight, and Archmage modifiers cleanly', () => {
+    const sq = new GameEngine('VALE-5100', 'emerald', 'squire');
+    const kn = new GameEngine('VALE-5100', 'emerald', 'knight');
+    const ar = new GameEngine('VALE-5100', 'emerald', 'archmage');
+
+    expect(sq.lives).toBe(25);
+    expect(sq.gold).toBe(250);
+    expect(kn.lives).toBe(18);
+    expect(kn.gold).toBe(200);
+    expect(ar.lives).toBe(12);
+    expect(ar.gold).toBe(190);
+    expect(DIFFICULTIES.archmage.scoreMult).toBe(1.35);
+
+    const eSq = sq.spawnEnemy('orc', 1, 1, 2);
+    const eKn = kn.spawnEnemy('orc', 1, 1, 2);
+    const eAr = ar.spawnEnemy('orc', 1, 1, 2);
+    expect(eSq.maxHp).toBeLessThan(eKn.maxHp);
+    expect(eAr.maxHp).toBeGreaterThan(eKn.maxHp);
+    expect(eAr.baseSpeed).toBeGreaterThan(eKn.baseSpeed);
+  });
+
+  it('spawns golden-crowned Elite Champions (+75% HP, +10% Armor/MR, 2× Gold, 2 Lives) starting Wave 11+', () => {
+    const engine = new GameEngine('VALE-5101', 'emerald', 'knight');
+    const normal = engine.spawnEnemy('orc', 1, 1, 2, false);
+    const elite = engine.spawnEnemy('orc', 1, 1, 2, true);
+
+    expect(normal.isElite).toBe(false);
+    expect(elite.isElite).toBe(true);
+    expect(elite.maxHp).toBe(Math.round(normal.maxHp * 1.75));
+    expect(elite.armor).toBeCloseTo(normal.armor + 0.1, 3);
+    expect(elite.magicResist).toBeCloseTo(normal.magicResist + 0.1, 3);
+    expect(elite.goldReward).toBe(normal.goldReward * 2);
+    expect(elite.livesCost).toBe(2);
+
+    const prev10 = getWavePreview(10, 'VALE-5101');
+    const prev11 = getWavePreview(11, 'VALE-5101');
+    expect(prev10.threatTags).not.toContain('Elite');
+    expect(prev11.threatTags).toContain('Elite');
   });
 });
 
@@ -209,7 +598,6 @@ describe('Combat Synergies: Shatter, Superconduct, Arcane Mark & Rime', () => {
     expect(shatterDmg).toBeCloseTo(150, 1);
     expect(engine.stats.shattersTriggered).toBe(1);
 
-    // With Shatterglass Arrows decree
     engine.decrees.push('shatterglass_arrows');
     const e3 = engine.spawnEnemy('goblin', 10, 1, 5);
     e3.freezeTimer = 2.0;
@@ -245,7 +633,6 @@ describe('Combat Synergies: Shatter, Superconduct, Arcane Mark & Rime', () => {
     target.rimeAmpTimer = 3.0;
     target.rimeAmpBonus = 0.25;
 
-    // 100 * 1.2 (Mark) * 1.25 (Rime) = 150 magic dmg (orc has 0 MR)
     const dealt = engine.applyDamage(target, 100, 'magic');
     expect(dealt).toBeCloseTo(150, 1);
   });
@@ -259,15 +646,12 @@ describe('Barracks Blocking, Rally Point & Flying Bypass', () => {
     const barracks = engine.buildTower('barracks', spot.col, spot.row)!;
     expect(engine.knights.length).toBe(2);
 
-    // Relocate rally point to a valid road tile
     const validRally = engine.getValidRallyTiles(barracks.id);
     expect(validRally.length).toBeGreaterThan(0);
     expect(engine.setRallyPoint(barracks.id, validRally[0].col, validRally[0].row)).toBe(true);
 
-    // Put engine in wave phase and spawn a ground orc and a flying gargoyle near rally point
     engine.phase = 'wave';
     const rallyPt = barracks.rallyPoint!;
-    // Find approximate path dist of rally tile
     const idx = engine.map.pathTiles.findIndex(
       (pt) => pt.col === validRally[0].col && pt.row === validRally[0].row,
     );
@@ -281,7 +665,6 @@ describe('Barracks Blocking, Rally Point & Flying Bypass', () => {
       engine.update(0.05);
     }
 
-    // Orc should have been intercepted near rally point (or slain), while Gargoyle flew past!
     const orcBlockedOrDead =
       orc.dead || orc.engagedKnightId !== null || Math.hypot(orc.x - rallyPt.x, orc.y - rallyPt.y) < 1.8;
     expect(orcBlockedOrDead).toBe(true);
@@ -299,12 +682,10 @@ describe('Royal Spells', () => {
 
     const e = engine.spawnEnemy('ogre', 2, 1, 8);
 
-    // Frost Nova freezes immediately
     expect(engine.castSpell('frostnova', e.x, e.y)).toBe(true);
     expect(e.freezeTimer).toBeGreaterThan(2.5);
     expect(engine.spells.frostnova.cooldownRemaining).toBeGreaterThan(0);
 
-    // Meteor Strike telegraphs for 0.45s then impacts and leaves a burn zone
     const hpBeforeMeteor = e.hp;
     expect(engine.castSpell('meteor', e.x, e.y)).toBe(true);
     expect(engine.pendingMeteors.length).toBe(1);
@@ -313,7 +694,6 @@ describe('Royal Spells', () => {
     expect(e.hp).toBeLessThan(hpBeforeMeteor);
     expect(engine.hazards.some((h) => h.kind === 'burn')).toBe(true);
 
-    // Summon Vanguard spawns 2 spectral knights on the road
     engine.mana = 100;
     expect(engine.castSpell('vanguard', e.x, e.y)).toBe(true);
     const vanguards = engine.knights.filter((k) => k.isVanguard);
@@ -338,12 +718,11 @@ describe('Enemy & Boss Special Abilities', () => {
     expect(gobs.length).toBe(4);
   });
 
-  it('triggers Necro Acolyte heal, Gruk warcry, Malakor summon, and Ignis Rex tower scorch', () => {
+  it('triggers Necro Acolyte heal, Gruk speed+armor warcry, Malakor armored summon, and Ignis Rex 3.6s scorch', () => {
     const engine = new GameEngine('VALE-9999', 'emerald');
     engine.phase = 'wave';
     engine.gold = 500;
 
-    // Acolyte heals nearby wounded orc
     const orc = engine.spawnEnemy('orc', 2, 1, 6);
     orc.hp = orc.maxHp * 0.5;
     const acolyte = engine.spawnEnemy('acolyte', 1, 1, 6.2);
@@ -351,32 +730,35 @@ describe('Enemy & Boss Special Abilities', () => {
     engine.update(0.1);
     expect(orc.hp).toBeGreaterThan(orc.maxHp * 0.5);
 
-    // Gruk warcry buffs speed
     const gruk = engine.spawnEnemy('boss_gruk', 1, 1, 10);
+    expect(gruk.maxHp).toBe(4800);
     gruk.abilityTimer = 0.05;
     engine.update(0.1);
-    expect(gruk.speedBuffTimer).toBeGreaterThan(2.0);
-    expect(gruk.speedBuffFactor).toBeGreaterThan(0.2);
+    expect(gruk.speedBuffTimer).toBeGreaterThan(3.0);
+    expect(gruk.speedBuffFactor).toBeGreaterThanOrEqual(0.4);
+    expect(gruk.armorBuffAmount).toBeCloseTo(0.15, 2);
 
-    // Malakor summons 3 skeletons
     const malakor = engine.spawnEnemy('boss_malakor', 1, 1, 12);
+    expect(malakor.maxHp).toBe(13500);
     malakor.abilityTimer = 0.05;
     engine.update(0.1);
-    expect(engine.enemies.filter((e) => e.type === 'skeleton').length).toBe(3);
+    const skeletons = engine.enemies.filter((e) => e.type === 'skeleton');
+    expect(skeletons.length).toBe(3);
+    expect(skeletons[0].armor).toBeGreaterThanOrEqual(0.25);
 
-    // Ignis Rex scorches nearest tower for 3s
     const spot = findAdjacentGrass(engine, 1);
     const tower = engine.buildTower('watchtower', spot.col, spot.row)!;
     const ignis = engine.spawnEnemy('boss_ignis', 1, 1, 0);
+    expect(ignis.maxHp).toBe(34000);
     ignis.x = tower.col + 0.5;
     ignis.y = tower.row + 0.5;
     ignis.abilityTimer = 0.05;
     engine.update(0.1);
-    expect(tower.scorchedTimer).toBeGreaterThan(2.5);
+    expect(tower.scorchedTimer).toBeGreaterThan(3.2);
   });
 });
 
-describe('Royal Decrees, Waves & Lossless Serialization', () => {
+describe('Royal Decrees, Waves & Lossless v2 Serialization', () => {
   it('contains 22 unique decrees and drafts cleanly after Wave 4', () => {
     expect(DECREES.length).toBeGreaterThanOrEqual(22);
     const ids = new Set(DECREES.map((d) => d.id));
@@ -384,8 +766,7 @@ describe('Royal Decrees, Waves & Lossless Serialization', () => {
 
     const engine = new GameEngine('VALE-4040', 'emerald');
     engine.wave = 3;
-    engine.startNextWave(); // Wave 4
-    // Instantly clear wave 4
+    engine.startNextWave();
     engine['spawnQueue'] = [];
     engine.enemies = [];
     engine.update(0.05);
@@ -412,13 +793,16 @@ describe('Royal Decrees, Waves & Lossless Serialization', () => {
     }
   });
 
-  it('roundtrips serialize() / deserialize() losslessly and continues deterministically', () => {
-    const engine = new GameEngine('PEAK-7741', 'frostpeak');
-    engine.gold = 600;
-    const spot = findAdjacentGrass(engine, 1);
-    engine.buildTower('watchtower', spot.col, spot.row);
-    const spot2 = findAdjacentGrass(engine, 1);
-    engine.buildTower('frost', spot2.col, spot2.row);
+  it('roundtrips v2 serialize() / deserialize() losslessly including difficulty, Lv5 towers & symbiosis links', () => {
+    const engine = new GameEngine('PEAK-7741', 'frostpeak', 'archmage');
+    engine.gold = 3000;
+    const [spotA, spotB] = findAdjacentGrassPair(engine, false);
+    const arc = engine.buildTower('arcane', spotA.col, spotA.row)!;
+    engine.buildTower('frost', spotB.col, spotB.row);
+    engine.upgradeTower(arc.id);
+    engine.upgradeTower(arc.id);
+    engine.upgradeTower(arc.id, 'A');
+    engine.upgradeTower(arc.id); // Lv5A Tempest Archon
     engine.startNextWave();
 
     for (let i = 0; i < 45; i++) {
@@ -426,16 +810,20 @@ describe('Royal Decrees, Waves & Lossless Serialization', () => {
     }
 
     const snapshot = JSON.parse(JSON.stringify(engine.serialize()));
-    const restored = GameEngine.deserialize(snapshot);
+    expect(snapshot.version).toBe(SAVE_STATE_VERSION);
+    expect(snapshot.difficulty).toBe('archmage');
 
+    const restored = GameEngine.deserialize(snapshot);
     expect(restored.seed).toBe(engine.seed);
     expect(restored.biome).toBe(engine.biome);
+    expect(restored.difficulty).toBe('archmage');
     expect(restored.gold).toBe(engine.gold);
     expect(restored.wave).toBe(engine.wave);
-    expect(restored.towers.length).toBe(engine.towers.length);
-    expect(restored.enemies.length).toBe(engine.enemies.length);
+    expect(restored.towers[0].level).toBe(5);
+    expect(restored.getActiveSymbiosisLinks().length).toBe(
+      engine.getActiveSymbiosisLinks().length,
+    );
 
-    // Step both engines identically and verify identical deterministic outcomes
     for (let i = 0; i < 60; i++) {
       engine.update(0.05);
       restored.update(0.05);
@@ -454,5 +842,6 @@ describe('Royal Decrees, Waves & Lossless Serialization', () => {
     expect(loadActiveRun()).toBeNull();
     expect(loadHighScores().emerald.bestWave).toBe(0);
     expect(loadSettings().speed).toBe(1);
+    expect(loadSettings().difficulty).toBe('knight');
   });
 });

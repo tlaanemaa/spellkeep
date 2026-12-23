@@ -237,13 +237,17 @@ interface TowerActor {
   container: Container;
   shadow: Sprite;
   pedestalRune: Sprite;
+  mythicRune: Sprite;
   pedestalRing: Graphics;
   buffGlow: Sprite;
   sprite: Sprite;
+  mythicCrown: Sprite;
   muzzleGlow: Sprite;
   scorchGlow: Sprite;
   pips: Graphics;
   lastKey: string;
+  lastIdleFxTime: number;
+  lastShotFxTime: number;
 }
 
 interface EnemyActor {
@@ -253,6 +257,7 @@ interface EnemyActor {
   bossGlow: Sprite;
   sprite: Sprite;
   flashSprite: Sprite;
+  eliteCrown: Sprite;
   statusGfx: Graphics;
   hpBar: Graphics;
   type: EnemyType;
@@ -261,6 +266,17 @@ interface EnemyActor {
   lastHpRatio: number;
   lastDustTime: number;
   lastPoisonTime: number;
+  lastAmbientTime: number;
+}
+
+interface SymbiosisFlare {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: number;
+  life: number;
+  maxLife: number;
 }
 
 interface KnightActor {
@@ -416,12 +432,15 @@ export class GameRenderer {
   private nodeAnimActors: NodeAnimActor[] = [];
   private pondRippleActors: PondRippleActor[] = [];
 
-  // Layer 1: Ground Decals, Scorched Craters, Hazards, Tactical Overlays
+  // Layer 1: Ground Decals, Scorched Craters, Hazards, Tactical Overlays & Symbiosis Tethers
   private layer1Decals: Container | null = null;
   private craterContainer: Container | null = null;
   private craterSprites: Sprite[] = [];
   private hazardGfx: Graphics | null = null;
   private overlayGfx: Graphics | null = null;
+  private symbiosisGfx: Graphics | null = null;
+  private symbiosisBeadPool: Sprite[] = [];
+  private symbiosisFlares: SymbiosisFlare[] = [];
 
   // Layer 2: Y-Sorted 2.5D Living World
   private layer2Actors: Container | null = null;
@@ -465,9 +484,11 @@ export class GameRenderer {
   private pillarSprites: Sprite[] = [];
   private particleSprites: Sprite[] = [];
 
-  // Layer 5: Living Atmosphere (Full-Canvas Cloud Shadows + Biome Ambient Particles)
+  // Layer 5: Living Atmosphere (Full-Canvas Cloud Shadows, Biome Light Shafts, Ambient Particles & Boss Vignette)
   private layer5Atmosphere: Container | null = null;
   private cloudShadows: CloudShadow[] = [];
+  private lightShafts: Sprite[] = [];
+  private bossVignetteGfx: Graphics | null = null;
   private ambientMotes: AmbientParticle[] = [];
   private ambientSprites: Sprite[] = [];
 
@@ -599,7 +620,18 @@ export class GameRenderer {
     }
     this.hazardGfx = new Graphics();
     this.overlayGfx = new Graphics();
-    this.layer1Decals.addChild(this.craterContainer, this.hazardGfx, this.overlayGfx);
+    this.symbiosisGfx = new Graphics();
+    this.symbiosisGfx.blendMode = 'add';
+    this.symbiosisBeadPool = [];
+    this.layer1Decals.addChild(this.craterContainer, this.hazardGfx, this.overlayGfx, this.symbiosisGfx);
+    for (let i = 0; i < 48; i++) {
+      const bead = new Sprite(this.tex.glow);
+      bead.anchor.set(0.5);
+      bead.blendMode = 'add';
+      bead.visible = false;
+      this.layer1Decals.addChild(bead);
+      this.symbiosisBeadPool.push(bead);
+    }
     this.worldContainer.addChild(this.layer1Decals);
 
     // Layer 2 — Y-Sorted 2.5D Living World
@@ -719,6 +751,17 @@ export class GameRenderer {
       });
     }
 
+    // Biome volumetric light shafts (sunlit god-rays / volcanic haze / boreal aurora ribbons)
+    this.lightShafts = [];
+    for (let i = 0; i < 3; i++) {
+      const sh = new Sprite(this.tex.lightShaft);
+      sh.anchor.set(0.5);
+      sh.blendMode = 'add';
+      sh.alpha = 0.08;
+      this.layer5Atmosphere.addChild(sh);
+      this.lightShafts.push(sh);
+    }
+
     // Ambient biome particles
     this.ambientSprites = [];
     for (let i = 0; i < AMBIENT_COUNT; i++) {
@@ -727,6 +770,11 @@ export class GameRenderer {
       this.layer5Atmosphere.addChild(sp);
       this.ambientSprites.push(sp);
     }
+
+    // Pulsing crimson edge vignette when a Boss is alive (screen-space on stage above atmosphere)
+    this.bossVignetteGfx = new Graphics();
+    this.bossVignetteGfx.visible = false;
+    stage.addChild(this.bossVignetteGfx);
 
     // Layer 6 — Spell Reticle, Power Node Badge, Floating Combat Texts
     this.layer6Ui = new Container();
@@ -877,6 +925,7 @@ export class GameRenderer {
     this.craters = [];
     this.bolts = [];
     this.beams = [];
+    this.symbiosisFlares = [];
     this.gateFlashTimer = 0;
     this.shakeTime = 0;
     this.shakeIntensity = 0;
@@ -954,6 +1003,27 @@ export class GameRenderer {
           this.spawnBurst(ev.x, ev.y, 8, 0xe88cff, 2.6, 0.34, 'star', 0.18, true, -0.3);
           this.pushRing(ev.x, ev.y, 0.12, 0.85, 0x9ce2ff, 0.95, 0.28);
           break;
+
+        case 'symbiosis_trigger': {
+          const col = hexToNumber(ev.color, 0x67e8f9);
+          this.pushRing(ev.x, ev.y, 0.1, 0.95, col, 0.95, 0.36);
+          this.spawnBurst(ev.x, ev.y, 12, col, 2.8, 0.42, 'star', 0.19, true, -0.5);
+          if (ev.targetX !== undefined && ev.targetY !== undefined) {
+            if (this.symbiosisFlares.length >= 16) this.symbiosisFlares.shift();
+            this.symbiosisFlares.push({
+              x1: ev.x,
+              y1: ev.y,
+              x2: ev.targetX,
+              y2: ev.targetY,
+              color: col,
+              life: 0.55,
+              maxLife: 0.55,
+            });
+            this.spawnBurst(ev.targetX, ev.targetY, 9, col, 2.4, 0.36, 'spark', 0.18, true, 0.1);
+            this.pushRing(ev.targetX, ev.targetY, 0.08, 0.72, col, 0.85, 0.3);
+          }
+          break;
+        }
 
         case 'lightning':
           if (ev.chainPoints && ev.chainPoints.length >= 2) {
@@ -1257,6 +1327,16 @@ export class GameRenderer {
       this.beams[write++] = b;
     }
     this.beams.length = write;
+
+    // Update symbiosis combo tether flares
+    write = 0;
+    for (let i = 0; i < this.symbiosisFlares.length; i++) {
+      const f = this.symbiosisFlares[i];
+      f.life -= safeDt;
+      if (f.life <= 0) continue;
+      this.symbiosisFlares[write++] = f;
+    }
+    this.symbiosisFlares.length = write;
 
     // Update drifting cloud shadows across full visible canvas bounds
     const bounds = this.getVisibleWorldBounds();
@@ -1942,10 +2022,11 @@ export class GameRenderer {
     // Layer 0 Animations: Power Nodes & Pond Ripples
     this.updateTerrainAnimations(engine, t);
 
-    // Layer 1: Scorched Craters, Hazard Zones & Tactical Ground Overlays
+    // Layer 1: Scorched Craters, Hazard Zones, Tactical Ground Overlays & Symbiosis Energy Tethers
     this.updateCraters();
     this.renderHazards(engine, t);
     this.renderGroundOverlays(engine, overlay, t);
+    this.renderSymbiosisTethers(engine, overlay, t);
 
     // Layer 2: Living World (Swaying Trees, Portal, Castle, Towers, Ghost, Knights, Enemies)
     this.updateSwayingTrees(t);
@@ -1961,8 +2042,8 @@ export class GameRenderer {
     // Layer 4: Dynamic Lights, Pending Meteors, Rings, Pillars, Slashes, Bolts, Beams, Particles
     this.renderVfxAndLights(engine, t);
 
-    // Layer 5: Cloud Shadows & Biome Ambient Particles
-    this.updateAtmosphere(t);
+    // Layer 5: Cloud Shadows, Biome Light Shafts, Ambient Particles & Boss Edge Vignette
+    this.updateAtmosphere(engine, t);
 
     // Layer 6: Spell Reticle & Floating Combat Texts
     this.renderSpellReticle(overlay, t);
@@ -2364,6 +2445,116 @@ export class GameRenderer {
     g.stroke({ width, color, alpha, cap: 'round', join: 'round' });
   }
 
+  private renderSymbiosisTethers(
+    engine: GameEngine,
+    overlay: RenderOverlayState,
+    t: number,
+  ): void {
+    if (!this.symbiosisGfx) return;
+    const g = this.symbiosisGfx;
+    g.clear();
+    const ts = this.tileSize;
+    let beadIdx = 0;
+
+    const drawCurvedLink = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      color: number,
+      intensity: number,
+      beadCount: number,
+      phaseSeed: number,
+    ) => {
+      const mx = (x1 + x2) * 0.5;
+      const my = (y1 + y2) * 0.5;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dist = Math.max(1, Math.hypot(dx, dy));
+      const bend = Math.min(ts * 0.38, dist * 0.18) * (phaseSeed % 2 === 0 ? 1 : -1);
+      const cx = mx + (-dy / dist) * bend;
+      const cy = my + (dx / dist) * bend;
+
+      // Soft outer additive glow arc
+      g.moveTo(x1, y1)
+        .quadraticCurveTo(cx, cy, x2, y2)
+        .stroke({ width: 2.2 + intensity * 4.2, color, alpha: 0.14 + intensity * 0.34, cap: 'round' });
+
+      // Crisp bright energy filament
+      g.moveTo(x1, y1)
+        .quadraticCurveTo(cx, cy, x2, y2)
+        .stroke({ width: 1.0 + intensity * 1.4, color: 0xffffff, alpha: 0.12 + intensity * 0.58, cap: 'round' });
+
+      // Flowing glowing energy beads travelling along the Bezier tether
+      for (let b = 0; b < beadCount && beadIdx < this.symbiosisBeadPool.length; b++) {
+        const u = ((t * (0.48 + intensity * 0.45) + b / beadCount + phaseSeed * 0.17) % 1 + 1) % 1;
+        const inv = 1 - u;
+        const bx = inv * inv * x1 + 2 * inv * u * cx + u * u * x2;
+        const by = inv * inv * y1 + 2 * inv * u * cy + u * u * y2;
+        const bead = this.symbiosisBeadPool[beadIdx++];
+        bead.visible = true;
+        bead.position.set(bx, by);
+        bead.tint = color;
+        const sz = ts * (0.16 + intensity * 0.16);
+        bead.width = sz;
+        bead.height = sz;
+        bead.alpha = 0.38 + intensity * 0.58;
+      }
+    };
+
+    // 1. Active Symbiosis Links on battlefield
+    const links = engine.getActiveSymbiosisLinks();
+    for (let i = 0; i < links.length; i++) {
+      const link = links[i];
+      const ta = engine.getTowerById(link.towerAId);
+      const tb = engine.getTowerById(link.towerBId);
+      if (!ta || !tb) continue;
+
+      const isSelected =
+        overlay.selectedTowerId === ta.id || overlay.selectedTowerId === tb.id;
+      const x1 = (ta.col + 0.5) * ts;
+      const y1 = (ta.row + 0.55) * ts;
+      const x2 = (tb.col + 0.5) * ts;
+      const y2 = (tb.row + 0.55) * ts;
+      const col = hexToNumber(link.color, 0x67e8f9);
+
+      const pulse = 0.5 + 0.5 * Math.sin(t * 3.2 + i * 1.1);
+      const intensity = isSelected ? 0.85 + pulse * 0.15 : 0.16 + pulse * 0.08;
+      drawCurvedLink(x1, y1, x2, y2, col, intensity, isSelected ? 3 : 1, i);
+    }
+
+    // 2. Live Preview Symbiosis Tethers while placing a tower!
+    if (overlay.placementMode && overlay.previewTile) {
+      const { col, row } = overlay.previewTile;
+      if (engine.canBuild(col, row)) {
+        const matches = engine.previewSymbiosisAt(overlay.placementMode, col, row);
+        const px = (col + 0.5) * ts;
+        const py = (row + 0.55) * ts;
+        const pulse = 0.65 + 0.35 * Math.sin(t * 6.5);
+        for (let i = 0; i < matches.length; i++) {
+          const m = matches[i];
+          const tx = (m.partnerCol + 0.5) * ts;
+          const ty = (m.partnerRow + 0.55) * ts;
+          const c = hexToNumber(m.def.color, 0xffe082);
+          drawCurvedLink(px, py, tx, ty, c, 0.72 + pulse * 0.28, 3, i + 7);
+          // Highlight partner tower ring
+          g.circle(tx, ty, ts * 0.42).stroke({ width: 2.2, color: c, alpha: 0.75 * pulse });
+        }
+      }
+    }
+
+    // 3. Active Combat Symbiosis Combo Flares
+    for (let i = 0; i < this.symbiosisFlares.length; i++) {
+      const f = this.symbiosisFlares[i];
+      const frac = clamp(f.life / f.maxLife, 0, 1);
+      drawCurvedLink(f.x1 * ts, f.y1 * ts, f.x2 * ts, f.y2 * ts, f.color, frac * 1.15, 2, i + 13);
+    }
+
+    for (let i = beadIdx; i < this.symbiosisBeadPool.length; i++) {
+      this.symbiosisBeadPool[i].visible = false;
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Layer 2: Living World (Swaying Trees, Landmarks, Towers, Ghost, Knights, Enemies)
   // ---------------------------------------------------------------------------
@@ -2473,8 +2664,17 @@ export class GameRenderer {
       actor.container.position.set(cx, cy);
       actor.container.zIndex = Math.round((tower.row + 0.72) * 100);
 
-      const frameName = tower.level >= 3 ? `tower_${tower.type}_t3` : `tower_${tower.type}_base`;
-      const sizeMult = tower.level >= 3 ? 1.36 : tower.level === 2 ? 1.24 : 1.14;
+      const frameName = tower.level >= 4 ? `tower_${tower.type}_t3` : `tower_${tower.type}_base`;
+      const sizeMult =
+        tower.level === 5
+          ? 1.44
+          : tower.level === 4
+            ? 1.36
+            : tower.level === 3
+              ? 1.28
+              : tower.level === 2
+                ? 1.2
+                : 1.13;
       const stateKey = `${frameName}:${tower.level}:${tower.branch ?? ''}:${ts}`;
 
       if (actor.lastKey !== stateKey) {
@@ -2485,43 +2685,75 @@ export class GameRenderer {
         actor.shadow.height = ts * (sizeMult * 0.4);
         actor.shadow.y = ts * 0.04;
 
-        // Lv2 carved golden-stone foundation ring; Lv3 distinct Branch A / B glowing rune pedestal
+        // 5-Tier visual base progression:
+        // Lv2 silver-stone ring, Lv3 gilded rune base, Lv4 Branch A/B citadel halo, Lv5 Mythic dual divine halo + golden crown!
         actor.pedestalRing.clear();
+        actor.mythicRune.visible = false;
+        actor.mythicCrown.visible = false;
         if (tower.level === 2) {
           actor.pedestalRing
-            .ellipse(0, ts * 0.02, ts * 0.44, ts * 0.25)
-            .fill({ color: 0xffd54f, alpha: 0.14 })
-            .stroke({ width: 1.8, color: 0xf5cf6b, alpha: 0.75 });
+            .ellipse(0, ts * 0.02, ts * 0.43, ts * 0.24)
+            .fill({ color: 0xcbd5e1, alpha: 0.14 })
+            .stroke({ width: 1.6, color: 0xe2e8f0, alpha: 0.7 });
           actor.pedestalRune.visible = false;
-        } else if (tower.level >= 3) {
+        } else if (tower.level === 3) {
+          actor.pedestalRing
+            .ellipse(0, ts * 0.02, ts * 0.46, ts * 0.26)
+            .fill({ color: 0xffd54f, alpha: 0.16 })
+            .stroke({ width: 1.9, color: 0xf6c95e, alpha: 0.85 });
+          actor.pedestalRune.visible = true;
+          actor.pedestalRune.tint = 0xffe082;
+          actor.pedestalRune.width = ts * 0.96;
+          actor.pedestalRune.height = ts * 0.55;
+          actor.pedestalRune.y = ts * 0.02;
+        } else if (tower.level >= 4) {
           const branchCol =
             tower.branch === 'B'
               ? TOWER_T3_PEDESTAL_COLOR[tower.type].B
               : TOWER_T3_PEDESTAL_COLOR[tower.type].A;
+          const isMythic = tower.level === 5;
           actor.pedestalRing
-            .ellipse(0, ts * 0.02, ts * 0.49, ts * 0.28)
-            .fill({ color: branchCol, alpha: 0.16 })
-            .stroke({ width: 2.0, color: branchCol, alpha: 0.85 });
+            .ellipse(0, ts * 0.02, ts * (isMythic ? 0.54 : 0.49), ts * (isMythic ? 0.31 : 0.28))
+            .fill({ color: isMythic ? 0xffd54f : branchCol, alpha: isMythic ? 0.22 : 0.16 })
+            .stroke({ width: isMythic ? 2.4 : 2.0, color: isMythic ? 0xffe57f : branchCol, alpha: 0.92 });
           actor.pedestalRune.visible = true;
           actor.pedestalRune.tint = branchCol;
-          actor.pedestalRune.width = ts * 1.12;
-          actor.pedestalRune.height = ts * 0.66;
+          actor.pedestalRune.width = ts * (isMythic ? 1.18 : 1.1);
+          actor.pedestalRune.height = ts * (isMythic ? 0.68 : 0.64);
           actor.pedestalRune.y = ts * 0.02;
+
+          if (isMythic) {
+            actor.mythicRune.visible = true;
+            actor.mythicRune.tint = 0xffe066;
+            actor.mythicRune.width = ts * 1.38;
+            actor.mythicRune.height = ts * 0.8;
+            actor.mythicRune.y = ts * 0.02;
+            actor.mythicCrown.visible = true;
+            actor.mythicCrown.width = ts * 0.46;
+            actor.mythicCrown.height = ts * 0.36;
+          }
         } else {
           actor.pedestalRune.visible = false;
         }
 
-        // Crisp glowing gold level pips below base
+        // Crisp glowing level pips (5-tier) below base
         this.drawTowerPips(actor.pips, tower, ts);
       }
 
-      // Spin T3 rune pedestal
+      // Spin Lv3-Lv5 rune pedestals & float Lv5 Mythic crown
       if (actor.pedestalRune.visible) {
-        actor.pedestalRune.rotation = t * (tower.branch === 'B' ? -0.75 : 0.75);
-        actor.pedestalRune.alpha = 0.52 + Math.sin(t * 3.5 + tower.col) * 0.14;
+        actor.pedestalRune.rotation = t * (tower.branch === 'B' ? -0.82 : 0.82);
+        actor.pedestalRune.alpha =
+          (tower.level === 3 ? 0.36 : tower.level === 5 ? 0.72 : 0.54) +
+          Math.sin(t * 3.5 + tower.col) * 0.14;
+      }
+      if (actor.mythicRune.visible) {
+        actor.mythicRune.rotation = -t * 0.55;
+        actor.mythicRune.alpha = 0.56 + Math.sin(t * 4.4 + tower.row) * 0.18;
       }
 
-      // Sun Forge buff glow check
+      // Sun Forge or Symbiosis aura glow check
+      const towerLinks = engine.getTowerSymbiosis(tower.id);
       const buffedByForge =
         tower.type !== 'sunforge' &&
         engine.towers.some(
@@ -2531,25 +2763,103 @@ export class GameRenderer {
             Math.abs(other.col - tower.col) <= 1 &&
             Math.abs(other.row - tower.row) <= 1,
         );
-      if (buffedByForge) {
+      if (buffedByForge || towerLinks.length > 0) {
         actor.buffGlow.visible = true;
-        actor.buffGlow.tint = 0xffe066;
-        actor.buffGlow.width = ts * 1.15;
-        actor.buffGlow.height = ts * 0.64;
-        actor.buffGlow.alpha = 0.22 + Math.sin(t * 4.2 + tower.col) * 0.08;
+        actor.buffGlow.tint = buffedByForge
+          ? 0xffe066
+          : hexToNumber(towerLinks[0].color, 0x7dd3fc);
+        actor.buffGlow.width = ts * (tower.level === 5 ? 1.3 : 1.15);
+        actor.buffGlow.height = ts * (tower.level === 5 ? 0.74 : 0.64);
+        actor.buffGlow.alpha = (buffedByForge ? 0.24 : 0.18) + Math.sin(t * 4.2 + tower.col) * 0.08;
       } else {
         actor.buffGlow.visible = false;
       }
 
-      // Firing squash-and-stretch recoil bounce + additive muzzle flash!
+      // Alive idle breathing + firing squash-and-stretch recoil bounce + additive muzzle flash!
       const recoil = clamp(1 - (engine.totalTime - tower.lastShotTime) / 0.18, 0, 1);
       const squash = Math.sin(recoil * Math.PI);
       const targetH = ts * sizeMult;
       const baseScale = targetH / Math.max(1, actor.sprite.texture.height);
+      const idleBreath =
+        tower.type === 'arcane' || tower.type === 'frost' || tower.type === 'sunforge'
+          ? Math.sin(t * 3.2 + tower.col * 1.3 + tower.row) * 0.022
+          : Math.sin(t * 2.1 + tower.col) * 0.01;
       actor.sprite.scale.set(
-        baseScale * (1 + squash * 0.14),
-        baseScale * (1 - squash * 0.12),
+        baseScale * (1 + squash * 0.15 - idleBreath * 0.4),
+        baseScale * (1 - squash * 0.13 + idleBreath),
       );
+
+      if (actor.mythicCrown.visible) {
+        actor.mythicCrown.position.set(
+          0,
+          -targetH * 0.98 + Math.sin(t * 3.8 + tower.col) * ts * 0.045,
+        );
+      }
+
+      // Bombard firing smoke puff burst!
+      if (
+        tower.type === 'bombard' &&
+        tower.lastShotTime > 0 &&
+        tower.lastShotTime !== actor.lastShotFxTime &&
+        engine.totalTime - tower.lastShotTime < 0.12
+      ) {
+        actor.lastShotFxTime = tower.lastShotTime;
+        this.spawnBurst(tower.col + 0.5, tower.row + 0.25, 4, 0xd4cfc7, 0.9, 0.45, 'smoke', 0.34, false, -0.7);
+      }
+
+      // Continuous alive tower idle particles (subtle, rate-limited per tower!)
+      if (tower.scorchedTimer <= 0 && t - actor.lastIdleFxTime > (tower.level === 5 ? 0.42 : 0.85)) {
+        actor.lastIdleFxTime = t + Math.random() * 0.35;
+        if (tower.level === 5) {
+          this.spawnSingleParticle({
+            x: tower.col + 0.5 + (Math.random() - 0.5) * 0.55,
+            y: tower.row + 0.55,
+            vx: (Math.random() - 0.5) * 0.2,
+            vy: -(0.55 + Math.random() * 0.45),
+            size: 0.14,
+            endSize: 0.03,
+            color: 0xffe57f,
+            alpha: 0.9,
+            life: 0.72,
+            maxLife: 0.72,
+            gravity: -0.2,
+            drag: 0.97,
+            texKind: 'star',
+            additive: true,
+            alignVelocity: false,
+            rot: 0,
+            vrot: 3,
+          });
+        } else if (tower.type === 'arcane' || tower.type === 'frost' || tower.type === 'sunforge') {
+          const pCol =
+            tower.type === 'frost'
+              ? 0x99f0ff
+              : tower.type === 'sunforge'
+                ? 0xffb732
+                : tower.branch === 'B'
+                  ? 0xe879f9
+                  : 0x8be0ff;
+          this.spawnSingleParticle({
+            x: tower.col + 0.5 + (Math.random() - 0.5) * 0.36,
+            y: tower.row + 0.32,
+            vx: (Math.random() - 0.5) * 0.22,
+            vy: tower.type === 'frost' ? 0.18 : -0.45,
+            size: 0.11,
+            endSize: 0.02,
+            color: pCol,
+            alpha: 0.78,
+            life: 0.58,
+            maxLife: 0.58,
+            gravity: 0,
+            drag: 0.96,
+            texKind: tower.type === 'frost' ? 'star' : 'glow',
+            additive: true,
+            alignVelocity: false,
+            rot: 0,
+            vrot: 2,
+          });
+        }
+      }
 
       if (recoil > 0.35 && tower.type !== 'barracks') {
         const flashAmt = (recoil - 0.35) / 0.65;
@@ -2629,8 +2939,17 @@ export class GameRenderer {
     pedestalRune.blendMode = 'add';
     pedestalRune.visible = false;
 
+    const mythicRune = new Sprite(tex.rune);
+    mythicRune.anchor.set(0.5);
+    mythicRune.blendMode = 'add';
+    mythicRune.visible = false;
+
     const sprite = new Sprite();
     sprite.anchor.set(0.5, 0.9);
+
+    const mythicCrown = new Sprite(tex.crown);
+    mythicCrown.anchor.set(0.5);
+    mythicCrown.visible = false;
 
     const muzzleGlow = new Sprite(tex.glow);
     muzzleGlow.anchor.set(0.5);
@@ -2649,8 +2968,10 @@ export class GameRenderer {
       shadow,
       buffGlow,
       pedestalRing,
+      mythicRune,
       pedestalRune,
       sprite,
+      mythicCrown,
       muzzleGlow,
       scorchGlow,
       pips,
@@ -2660,34 +2981,40 @@ export class GameRenderer {
       container,
       shadow,
       pedestalRune,
+      mythicRune,
       pedestalRing,
       buffGlow,
       sprite,
+      mythicCrown,
       muzzleGlow,
       scorchGlow,
       pips,
       lastKey: '',
+      lastIdleFxTime: Math.random() * 0.6,
+      lastShotFxTime: -1,
     };
   }
 
   private drawTowerPips(g: Graphics, tower: TowerInstance, ts: number): void {
     g.clear();
     const count = tower.level;
-    const pipR = Math.max(2.1, ts * 0.062);
-    const gap = pipR * 2.55;
+    const pipR = Math.max(1.9, ts * (count >= 4 ? 0.052 : 0.06));
+    const gap = pipR * 2.38;
     const startX = -((count - 1) * gap) / 2;
     const y = ts * 0.13;
 
     const pipColor =
-      tower.level >= 3
-        ? tower.branch === 'B'
-          ? TOWER_T3_PEDESTAL_COLOR[tower.type].B
-          : TOWER_T3_PEDESTAL_COLOR[tower.type].A
-        : 0xffd54f;
+      tower.level === 5
+        ? 0xfff08a
+        : tower.level === 4
+          ? tower.branch === 'B'
+            ? TOWER_T3_PEDESTAL_COLOR[tower.type].B
+            : TOWER_T3_PEDESTAL_COLOR[tower.type].A
+          : 0xffd54f;
 
     for (let i = 0; i < count; i++) {
       const px = startX + i * gap;
-      g.circle(px, y, pipR + 1.1).fill({ color: 0x0b0e14, alpha: 0.9 });
+      g.circle(px, y, pipR + 1.05).fill({ color: 0x0b0e14, alpha: 0.92 });
       g.circle(px, y, pipR).fill({ color: pipColor, alpha: 1 });
     }
   }
@@ -2811,21 +3138,29 @@ export class GameRenderer {
       const targetH = ts * sizeMult;
       const baseScale = targetH / Math.max(1, actor.sprite.texture.height);
 
-      // Attack lunge & idle combat bob
+      // Attack lunge, combat squash-stretch & idle breathing bob
       const lunge = k.attackAnimTimer > 0 ? Math.sin(clamp(k.attackAnimTimer / 0.22, 0, 1) * Math.PI) : 0;
-      const bob = Math.sin(t * 5.2 + k.homeX * 3) * ts * 0.025;
-      const lungeX = lunge * k.facing * ts * 0.14;
+      const breath = Math.sin(t * 4.8 + k.homeX * 3);
+      const bob = breath * ts * 0.024 - lunge * ts * 0.04;
+      const lungeX = lunge * k.facing * ts * 0.18;
 
       actor.container.position.set(k.x * ts + lungeX, k.y * ts);
       actor.container.zIndex = Math.round(k.y * 100) + 12;
 
-      actor.shadow.width = ts * 0.62;
+      actor.shadow.width = ts * (0.62 - lunge * 0.06);
       actor.shadow.height = ts * 0.26;
       actor.shadow.y = ts * 0.02;
 
-      actor.sprite.scale.set(baseScale * k.facing, baseScale);
+      actor.sprite.scale.set(
+        baseScale * (1 + lunge * 0.12 - breath * 0.018) * k.facing,
+        baseScale * (1 - lunge * 0.08 + breath * 0.022),
+      );
       actor.sprite.y = bob;
-      actor.sprite.rotation = lunge * k.facing * 0.18;
+      actor.sprite.rotation = lunge * k.facing * 0.22;
+
+      const hasRunicAegis = Boolean(k.towerId && engine.hasTowerSymbiosis(k.towerId, 'runic_aegis'));
+      const hasSolarInq = Boolean(k.towerId && engine.hasTowerSymbiosis(k.towerId, 'solar_inquisition'));
+      const hasFrostguard = Boolean(k.towerId && engine.hasTowerSymbiosis(k.towerId, 'frostguard'));
 
       if (k.isVanguard) {
         actor.sprite.tint = 0x8ef2ff;
@@ -2841,21 +3176,51 @@ export class GameRenderer {
         actor.auraRune.height = ts * 0.42;
         actor.auraRune.rotation = t * 1.4;
         actor.auraRune.alpha = 0.5;
-      } else if (k.auraDps > 0) {
-        // Paladin golden holy aura
+      } else if (k.auraDps > 0 || hasSolarInq) {
+        // Paladin / Solar Inquisition golden radiant aura
         actor.sprite.tint = 0xffffff;
         actor.sprite.alpha = 1;
         actor.auraGlow.visible = true;
-        actor.auraGlow.tint = 0xffd54f;
+        actor.auraGlow.tint = hasSolarInq ? 0xffb732 : 0xffd54f;
         actor.auraGlow.width = ts * 1.05;
         actor.auraGlow.height = ts * 0.58;
-        actor.auraGlow.alpha = 0.3 + Math.sin(t * 4) * 0.1;
+        actor.auraGlow.alpha = 0.34 + Math.sin(t * 4.5) * 0.1;
         actor.auraRune.visible = true;
         actor.auraRune.tint = 0xffe082;
         actor.auraRune.width = ts * 0.8;
         actor.auraRune.height = ts * 0.46;
-        actor.auraRune.rotation = t * 0.9;
-        actor.auraRune.alpha = 0.48;
+        actor.auraRune.rotation = t * 0.95;
+        actor.auraRune.alpha = 0.5;
+      } else if (hasRunicAegis) {
+        // Runic Aegis violet arcane shield halo
+        actor.sprite.tint = 0xffffff;
+        actor.sprite.alpha = 1;
+        actor.auraGlow.visible = true;
+        actor.auraGlow.tint = 0xc084fc;
+        actor.auraGlow.width = ts * 0.98;
+        actor.auraGlow.height = ts * 0.56;
+        actor.auraGlow.alpha = 0.32 + Math.sin(t * 4.2) * 0.1;
+        actor.auraRune.visible = true;
+        actor.auraRune.tint = 0xd8b4fe;
+        actor.auraRune.width = ts * 0.76;
+        actor.auraRune.height = ts * 0.44;
+        actor.auraRune.rotation = -t * 1.1;
+        actor.auraRune.alpha = 0.52;
+      } else if (hasFrostguard) {
+        // Frostguard icy chilling ward ring
+        actor.sprite.tint = 0xffffff;
+        actor.sprite.alpha = 1;
+        actor.auraGlow.visible = true;
+        actor.auraGlow.tint = 0x7dd3fc;
+        actor.auraGlow.width = ts * 0.95;
+        actor.auraGlow.height = ts * 0.54;
+        actor.auraGlow.alpha = 0.3 + Math.sin(t * 3.8) * 0.08;
+        actor.auraRune.visible = true;
+        actor.auraRune.tint = 0x99f0ff;
+        actor.auraRune.width = ts * 0.74;
+        actor.auraRune.height = ts * 0.42;
+        actor.auraRune.rotation = t * 0.7;
+        actor.auraRune.alpha = 0.46;
       } else if (k.magicCleave) {
         // Spellblade arcane sheen
         actor.sprite.tint = 0xffffff;
@@ -2977,9 +3342,11 @@ export class GameRenderer {
         this.layer2Actors.addChild(actor.container);
       }
 
-      const isHovering =
-        enemy.isFlying || enemy.type === 'gargoyle' || enemy.type === 'wraith' || enemy.type === 'boss_ignis';
-      const sizeMult = ENEMY_SIZE_MULT[enemy.type] ?? 0.92;
+      const isWinged = enemy.type === 'gargoyle' || enemy.type === 'boss_ignis';
+      const isEthereal = enemy.type === 'wraith' || enemy.type === 'boss_malakor';
+      const isHovering = enemy.isFlying || isWinged || isEthereal;
+      const eliteScaleBoost = enemy.isElite && !enemy.isBoss ? 1.1 : 1.0;
+      const sizeMult = (ENEMY_SIZE_MULT[enemy.type] ?? 0.92) * eliteScaleBoost;
       const targetH = ts * sizeMult;
       const baseScale = targetH / Math.max(1, actor.sprite.texture.height);
 
@@ -2990,55 +3357,238 @@ export class GameRenderer {
 
       actor.container.position.set(enemy.x * ts, enemy.y * ts);
       // Flying units soar cleanly above ground crowds & towers!
-      const zBoost = enemy.isFlying ? 2500 : enemy.isBoss ? 25 : 0;
+      const zBoost = enemy.isFlying ? 2500 : enemy.isBoss ? 25 : enemy.isElite ? 10 : 0;
       actor.container.zIndex = Math.round(enemy.y * 100) + zBoost;
 
       let spriteOffsetY = 0;
       let spriteRot = 0;
       let scaleX = baseScale * actor.facing;
       let scaleY = baseScale;
+      const moving = enemy.freezeTimer <= 0 && enemy.stunTimer <= 0 && !enemy.engagedKnightId;
 
       if (isHovering) {
-        const hoverPulse = Math.sin(t * 5.0 + actor.phase);
-        const floatMult = enemy.type === 'wraith' ? 0.18 : 0.28;
-        spriteOffsetY = -ts * (floatMult + hoverPulse * 0.08);
-        spriteRot = Math.sin(t * 2.8 + actor.phase) * 0.085 * actor.facing;
-        // Shadow shrinks slightly as flyer rises
-        const shadowScale = 0.85 - hoverPulse * 0.08;
-        actor.shadow.width = ts * sizeMult * 0.62 * shadowScale;
-        actor.shadow.height = ts * sizeMult * 0.26 * shadowScale;
-        actor.shadow.alpha = 0.65;
+        if (isWinged) {
+          // Wing-flap beat: brisk downstroke lift + smoother glide recovery
+          const flapFreq = enemy.type === 'boss_ignis' ? 5.2 : 7.4;
+          const flapRaw = Math.sin(t * flapFreq + actor.phase);
+          const flapBeat = flapRaw > 0 ? Math.pow(flapRaw, 0.72) : -Math.pow(-flapRaw, 1.2);
+          spriteOffsetY = -ts * (0.31 + flapBeat * 0.095);
+          spriteRot = Math.sin(t * 2.4 + actor.phase) * 0.09 * actor.facing;
+          // Wing span breathes slightly with flap stroke
+          scaleX = baseScale * (1 + flapBeat * 0.075) * actor.facing;
+          scaleY = baseScale * (1 - flapBeat * 0.065);
+          const shadowScale = 0.84 - flapBeat * 0.11;
+          actor.shadow.width = ts * sizeMult * 0.64 * shadowScale;
+          actor.shadow.height = ts * sizeMult * 0.26 * shadowScale;
+          actor.shadow.alpha = 0.62;
+
+          // Ignis Rex molten ember wake!
+          if (enemy.type === 'boss_ignis' && t - actor.lastAmbientTime > 0.18) {
+            actor.lastAmbientTime = t;
+            this.spawnSingleParticle({
+              x: enemy.x - Math.cos(enemy.angle) * 0.25 + (Math.random() - 0.5) * 0.35,
+              y: enemy.y - 0.35 + (Math.random() - 0.5) * 0.2,
+              vx: (Math.random() - 0.5) * 0.4,
+              vy: -0.5 - Math.random() * 0.5,
+              size: 0.18,
+              endSize: 0.04,
+              color: Math.random() > 0.4 ? 0xff7020 : 0xffd54f,
+              alpha: 0.9,
+              life: 0.5,
+              maxLife: 0.5,
+              gravity: -0.2,
+              drag: 0.96,
+              texKind: 'spark',
+              additive: true,
+              alignVelocity: true,
+              rot: 0,
+              vrot: 0,
+            });
+          }
+        } else {
+          // Ethereal levitators (Wraith / Lich Sovereign Malakor)
+          const floatWave = Math.sin(t * 3.6 + actor.phase);
+          spriteOffsetY = -ts * (0.2 + floatWave * 0.075);
+          spriteRot = Math.sin(t * 2.2 + actor.phase) * 0.06 * actor.facing;
+          scaleX = baseScale * (1 - floatWave * 0.03) * actor.facing;
+          scaleY = baseScale * (1 + floatWave * 0.045);
+          actor.shadow.width = ts * sizeMult * 0.56;
+          actor.shadow.height = ts * sizeMult * 0.22;
+          actor.shadow.alpha = 0.48;
+
+          if (t - actor.lastAmbientTime > (enemy.isBoss ? 0.22 : 0.42)) {
+            actor.lastAmbientTime = t;
+            this.spawnSingleParticle({
+              x: enemy.x + (Math.random() - 0.5) * 0.28,
+              y: enemy.y - 0.12,
+              vx: -Math.cos(enemy.angle) * 0.25,
+              vy: -0.35,
+              size: enemy.isBoss ? 0.2 : 0.14,
+              endSize: 0.04,
+              color: enemy.isBoss ? 0x69f0ae : 0x70e8ff,
+              alpha: 0.72,
+              life: 0.46,
+              maxLife: 0.46,
+              gravity: -0.15,
+              drag: 0.95,
+              texKind: 'glow',
+              additive: true,
+              alignVelocity: false,
+              rot: 0,
+              vrot: 0,
+            });
+          }
+        }
+      } else if (enemy.type === 'slime' || enemy.type === 'minislime') {
+        // Gelatinous rhythmic blob squish-and-stretch + toxic bubbles
+        const phase = enemy.dist * 10.5 + actor.phase;
+        const sq = moving ? Math.sin(phase) : Math.sin(t * 4.2 + actor.phase) * 0.45;
+        const hop = moving ? Math.max(0, Math.sin(phase)) : 0;
+        spriteOffsetY = -hop * ts * 0.11;
+        scaleX = baseScale * (1 - sq * 0.16) * actor.facing;
+        scaleY = baseScale * (1 + sq * 0.15);
+        actor.shadow.width = ts * sizeMult * 0.74 * (1 - sq * 0.12);
+        actor.shadow.height = ts * sizeMult * 0.3;
+        actor.shadow.alpha = 0.85;
+        if (t - actor.lastAmbientTime > 0.65) {
+          actor.lastAmbientTime = t + Math.random() * 0.3;
+          this.spawnSingleParticle({
+            x: enemy.x + (Math.random() - 0.5) * 0.24,
+            y: enemy.y - 0.18,
+            vx: (Math.random() - 0.5) * 0.15,
+            vy: -0.42,
+            size: 0.11,
+            endSize: 0.03,
+            color: 0x86efac,
+            alpha: 0.8,
+            life: 0.42,
+            maxLife: 0.42,
+            gravity: -0.2,
+            drag: 0.96,
+            texKind: 'glow',
+            additive: true,
+            alignVelocity: false,
+            rot: 0,
+            vrot: 0,
+          });
+        }
+      } else if (enemy.type === 'wolf') {
+        // Quadruped crouching sprint gallop surge
+        const gallop = enemy.dist * 12.5 + actor.phase;
+        const surge = moving ? Math.sin(gallop) : 0;
+        const hop = moving ? Math.abs(Math.sin(gallop)) : 0;
+        spriteOffsetY = -hop * ts * 0.1;
+        spriteRot = moving ? surge * 0.09 * actor.facing : 0;
+        scaleX = baseScale * (1 + (hop - 0.35) * 0.14) * actor.facing;
+        scaleY = baseScale * (1 - (hop - 0.35) * 0.1);
+        actor.shadow.width = ts * sizeMult * 0.74;
+        actor.shadow.height = ts * sizeMult * 0.26;
+        actor.shadow.alpha = 0.88;
+        if (moving && t - actor.lastDustTime > 0.36) {
+          actor.lastDustTime = t + Math.random() * 0.14;
+          this.spawnSingleParticle({
+            x: enemy.x - Math.cos(enemy.angle) * 0.14,
+            y: enemy.y + 0.04,
+            vx: -Math.cos(enemy.angle) * 0.42,
+            vy: -0.22,
+            size: 0.15,
+            endSize: 0.3,
+            color: this.biome?.id === 'frostpeak' ? 0xdceeff : 0xc8baa0,
+            alpha: 0.32,
+            life: 0.32,
+            maxLife: 0.32,
+            gravity: -0.1,
+            drag: 0.9,
+            texKind: 'smoke',
+            additive: false,
+            alignVelocity: false,
+            rot: Math.random() * Math.PI * 2,
+            vrot: 2,
+          });
+        }
+      } else if (enemy.type === 'ram') {
+        // Heavy wheeled Siege Ram wooden rumble + wheel dust
+        const rumble = moving ? Math.sin(t * 24 + actor.phase) : 0;
+        spriteOffsetY = rumble * ts * 0.018;
+        spriteRot = rumble * 0.022;
+        scaleX = baseScale * actor.facing;
+        scaleY = baseScale;
+        actor.shadow.width = ts * sizeMult * 0.84;
+        actor.shadow.height = ts * sizeMult * 0.34;
+        actor.shadow.alpha = 0.92;
+        if (moving && t - actor.lastDustTime > 0.28) {
+          actor.lastDustTime = t;
+          this.spawnSingleParticle({
+            x: enemy.x - Math.cos(enemy.angle) * 0.2,
+            y: enemy.y + 0.06,
+            vx: -Math.cos(enemy.angle) * 0.32,
+            vy: -0.18,
+            size: 0.2,
+            endSize: 0.38,
+            color: this.biome?.id === 'frostpeak' ? 0xdceeff : 0xb8a88e,
+            alpha: 0.34,
+            life: 0.38,
+            maxLife: 0.38,
+            gravity: -0.08,
+            drag: 0.92,
+            texKind: 'smoke',
+            additive: false,
+            alignVelocity: false,
+            rot: Math.random() * Math.PI * 2,
+            vrot: 1.5,
+          });
+        }
       } else {
-        const moving = enemy.freezeTimer <= 0 && enemy.stunTimer <= 0 && !enemy.engagedKnightId;
-        const stride = enemy.dist * 9.5 + actor.phase;
-        const hop = moving ? Math.abs(Math.sin(stride)) : 0;
-        const hopAmp = enemy.isBoss ? 0.055 : enemy.type === 'slime' || enemy.type === 'minislime' ? 0.13 : 0.085;
+        // Bipeds: Heavy bruisers (orc, ironclad, ogre, boss_gruk) vs Nimble marchers (goblin, skeleton, cultist, acolyte)
+        const isHeavy =
+          enemy.type === 'orc' ||
+          enemy.type === 'ironclad' ||
+          enemy.type === 'ogre' ||
+          enemy.type === 'boss_gruk';
+        const strideFreq = isHeavy ? 7.8 : 11.2;
+        const stride = enemy.dist * strideFreq + actor.phase;
+        const sinS = Math.sin(stride);
+        const hop = moving ? Math.abs(sinS) : 0;
+        const hopAmp = isHeavy ? 0.062 : 0.1;
+        const downStomp = moving && hop < 0.2 ? 1 - hop / 0.2 : 0;
+
         spriteOffsetY = -hop * ts * hopAmp;
-        spriteRot = moving ? Math.sin(stride) * (enemy.isBoss ? 0.04 : 0.08) : 0;
+        spriteRot = moving ? sinS * (isHeavy ? 0.065 : 0.115) : 0;
 
-        // Playful squash-and-stretch on walk stride
-        const stretch = moving ? (hop - 0.5) * 0.09 : Math.sin(t * 3 + actor.phase) * 0.025;
-        scaleX = baseScale * (1 - stretch * 0.6) * actor.facing;
-        scaleY = baseScale * (1 + stretch);
+        // Expressive stride squash on down-step & stretch at hop peak
+        if (moving) {
+          const sx = isHeavy
+            ? 1 + downStomp * 0.09 - hop * 0.04
+            : 1 + downStomp * 0.06 - hop * 0.05;
+          const sy = isHeavy
+            ? 1 - downStomp * 0.1 + hop * 0.05
+            : 1 - downStomp * 0.06 + hop * 0.07;
+          scaleX = baseScale * sx * actor.facing;
+          scaleY = baseScale * sy;
+        } else {
+          const idleB = Math.sin(t * 3.8 + actor.phase) * 0.03;
+          scaleX = baseScale * (1 - idleB * 0.5) * actor.facing;
+          scaleY = baseScale * (1 + idleB);
+        }
 
-        actor.shadow.width = ts * sizeMult * 0.68 * (1 - hop * 0.1);
-        actor.shadow.height = ts * sizeMult * 0.28 * (1 - hop * 0.1);
+        actor.shadow.width = ts * sizeMult * 0.68 * (1 - hop * 0.11);
+        actor.shadow.height = ts * sizeMult * 0.28 * (1 - hop * 0.11);
         actor.shadow.alpha = 0.9;
 
-        // Subtle cobblestone footstep dust puffs
-        if (moving && t - actor.lastDustTime > (enemy.isBoss ? 0.32 : 0.72)) {
-          actor.lastDustTime = t + Math.random() * 0.25;
+        // Heavy footstep stomp dust & occasional nimble dust puffs
+        if (moving && t - actor.lastDustTime > (enemy.isBoss ? 0.3 : isHeavy ? 0.48 : 0.78)) {
+          actor.lastDustTime = t + Math.random() * 0.2;
           this.spawnSingleParticle({
-            x: enemy.x + (Math.random() - 0.5) * 0.12,
-            y: enemy.y + 0.04,
-            vx: -Math.cos(enemy.angle) * 0.28 + (Math.random() - 0.5) * 0.15,
-            vy: -0.18 - Math.random() * 0.15,
-            size: enemy.isBoss ? 0.26 : 0.15,
-            endSize: enemy.isBoss ? 0.44 : 0.28,
+            x: enemy.x + (Math.random() - 0.5) * 0.14,
+            y: enemy.y + 0.05,
+            vx: -Math.cos(enemy.angle) * 0.28 + (Math.random() - 0.5) * 0.18,
+            vy: -0.18 - Math.random() * 0.16,
+            size: enemy.isBoss ? 0.28 : isHeavy ? 0.2 : 0.14,
+            endSize: enemy.isBoss ? 0.48 : isHeavy ? 0.36 : 0.26,
             color: this.biome?.id === 'frostpeak' ? 0xdceeff : 0xc8baa0,
-            alpha: 0.28,
-            life: 0.36,
-            maxLife: 0.36,
+            alpha: isHeavy ? 0.34 : 0.25,
+            life: 0.38,
+            maxLife: 0.38,
             gravity: -0.1,
             drag: 0.92,
             texKind: 'smoke',
@@ -3081,7 +3631,7 @@ export class GameRenderer {
         actor.flashSprite.visible = false;
       }
 
-      // Boss pulsing ground aura
+      // Boss & Elite Champion pulsing ground aura + Elite golden crown!
       if (enemy.isBoss) {
         const bossCol =
           enemy.type === 'boss_malakor'
@@ -3102,6 +3652,33 @@ export class GameRenderer {
         actor.bossGlow.width = ts * 1.75 * pulse;
         actor.bossGlow.height = ts * 0.94 * pulse;
         actor.bossGlow.alpha = 0.42;
+        actor.eliteCrown.visible = false;
+      } else if (enemy.isElite) {
+        const pulse = 0.88 + Math.sin(t * 4.4 + actor.phase) * 0.12;
+        actor.bossRune.visible = true;
+        actor.bossRune.tint = 0xffd54f;
+        actor.bossRune.rotation = t * 0.7;
+        actor.bossRune.width = ts * 0.98 * pulse;
+        actor.bossRune.height = ts * 0.52 * pulse;
+        actor.bossRune.alpha = 0.58;
+
+        actor.bossGlow.visible = true;
+        actor.bossGlow.tint = 0xffe066;
+        actor.bossGlow.width = ts * 1.15 * pulse;
+        actor.bossGlow.height = ts * 0.62 * pulse;
+        actor.bossGlow.alpha = 0.34;
+
+        actor.eliteCrown.visible = true;
+        actor.eliteCrown.width = ts * 0.38;
+        actor.eliteCrown.height = ts * 0.3;
+        actor.eliteCrown.position.set(
+          0,
+          spriteOffsetY - targetH * 1.07 + Math.sin(t * 4.5 + actor.phase) * ts * 0.035,
+        );
+      } else {
+        actor.bossRune.visible = false;
+        actor.bossGlow.visible = false;
+        actor.eliteCrown.visible = false;
       }
 
       // Poison bubbling motes
@@ -3192,11 +3769,15 @@ export class GameRenderer {
     flashSprite.tint = 0xffffff;
     flashSprite.visible = false;
 
+    const eliteCrown = new Sprite(tex.crown);
+    eliteCrown.anchor.set(0.5);
+    eliteCrown.visible = false;
+
     const statusGfx = new Graphics();
     const hpBar = new Graphics();
     hpBar.visible = false;
 
-    container.addChild(shadow, bossGlow, bossRune, sprite, flashSprite, statusGfx, hpBar);
+    container.addChild(shadow, bossGlow, bossRune, sprite, flashSprite, eliteCrown, statusGfx, hpBar);
     return {
       container,
       shadow,
@@ -3204,6 +3785,7 @@ export class GameRenderer {
       bossGlow,
       sprite,
       flashSprite,
+      eliteCrown,
       statusGfx,
       hpBar,
       type: enemy.type,
@@ -3212,6 +3794,7 @@ export class GameRenderer {
       lastHpRatio: -1,
       lastDustTime: 0,
       lastPoisonTime: 0,
+      lastAmbientTime: 0,
     };
   }
 
@@ -3527,18 +4110,22 @@ export class GameRenderer {
       if (tower.scorchedTimer > 0) continue;
       const cx = (tower.col + 0.5) * ts;
       const cy = (tower.row + 0.72) * ts;
+      if (tower.level === 5) {
+        const pulse = 0.88 + Math.sin(t * 4.2 + tower.col) * 0.12;
+        addLight(cx, cy - ts * 0.45, ts * 1.75 * pulse, 0xffd966, 0.32 * pulse);
+      }
       if (tower.type === 'sunforge') {
         const flick = 0.85 + Math.sin(t * 11 + tower.col * 2) * 0.15;
-        const ox = tower.level >= 3 ? 0 : ts * 0.16;
-        const oy = tower.level >= 3 ? -ts * 0.78 : -ts * 0.26;
-        addLight(cx + ox, cy + oy, ts * 1.45 * flick, 0xffb732, 0.38 * flick);
+        const ox = tower.level >= 4 ? 0 : ts * 0.16;
+        const oy = tower.level >= 4 ? -ts * 0.78 : -ts * 0.26;
+        addLight(cx + ox, cy + oy, ts * 1.55 * flick, 0xffb732, 0.42 * flick);
       } else if (tower.type === 'arcane') {
         const pulse = 0.85 + Math.sin(t * 4.5 + tower.row) * 0.15;
-        const col = tower.level >= 3 && tower.branch === 'B' ? 0xe066ff : 0x90d8ff;
-        addLight(cx, cy - ts * (tower.level >= 3 ? 0.94 : 0.86), ts * 1.08 * pulse, col, 0.42 * pulse);
+        const col = tower.level >= 4 && tower.branch === 'B' ? 0xe066ff : 0x90d8ff;
+        addLight(cx, cy - ts * (tower.level >= 4 ? 0.94 : 0.86), ts * 1.15 * pulse, col, 0.44 * pulse);
       } else if (tower.type === 'frost') {
         const pulse = 0.86 + Math.sin(t * 3.8 + tower.col) * 0.14;
-        addLight(cx, cy - ts * (tower.level >= 3 ? 0.9 : 0.84), ts * 1.02 * pulse, 0x6ee4ff, 0.36 * pulse);
+        addLight(cx, cy - ts * (tower.level >= 4 ? 0.9 : 0.84), ts * 1.08 * pulse, 0x6ee4ff, 0.38 * pulse);
       }
     }
 
@@ -3809,15 +4396,70 @@ export class GameRenderer {
   // Layer 5: Living Atmosphere (Drifting Cloud Shadows & Biome Particles)
   // ---------------------------------------------------------------------------
 
-  private updateAtmosphere(t: number): void {
+  private updateAtmosphere(engine: GameEngine, t: number): void {
     if (!this.tex) return;
     const ts = this.tileSize;
+    const biomeId = this.biome?.id ?? 'emerald';
 
     for (const c of this.cloudShadows) {
       c.sprite.position.set(c.x * ts, c.y * ts);
       c.sprite.width = c.scaleX * ts * 1.35;
       c.sprite.height = c.scaleY * ts * 0.95;
       c.sprite.alpha = c.alpha;
+    }
+
+    // Biome Volumetric Light Shafts (Emerald sunlit god-rays / Ashen volcanic glow / Frostpeak aurora ribbons!)
+    const bounds = this.getVisibleWorldBounds();
+    const spanW = (bounds.maxX - bounds.minX) * ts;
+    const spanH = (bounds.maxY - bounds.minY) * ts;
+    const midX = ((bounds.minX + bounds.maxX) * 0.5) * ts;
+    const midY = ((bounds.minY + bounds.maxY) * 0.5) * ts;
+
+    for (let i = 0; i < this.lightShafts.length; i++) {
+      const sh = this.lightShafts[i];
+      const drift = Math.sin(t * (0.28 + i * 0.08) + i * 2.1);
+      const breathe = 0.5 + 0.5 * Math.sin(t * (0.55 + i * 0.14) + i * 1.7);
+      if (biomeId === 'emerald') {
+        sh.tint = 0xfff3b0;
+        sh.rotation = -0.52;
+        sh.width = Math.max(120, spanW * 0.34);
+        sh.height = Math.max(360, spanH * 1.35);
+        sh.position.set(midX + (i - 1) * spanW * 0.32 + drift * ts * 0.85, midY);
+        sh.alpha = 0.045 + breathe * 0.045;
+      } else if (biomeId === 'ashen') {
+        sh.tint = i === 1 ? 0xff5a1f : 0xc026d3;
+        sh.rotation = 0.35 * (i - 1);
+        sh.width = Math.max(150, spanW * 0.42);
+        sh.height = Math.max(340, spanH * 1.15);
+        sh.position.set(midX + (i - 1) * spanW * 0.34 + drift * ts * 0.6, midY + ts * 0.6);
+        sh.alpha = 0.05 + breathe * 0.045;
+      } else {
+        // Frostpeak shimmering boreal aurora ribbons
+        sh.tint = i === 1 ? 0x5eead4 : 0x60a5fa;
+        sh.rotation = -0.32 + drift * 0.06;
+        sh.width = Math.max(140, spanW * 0.38);
+        sh.height = Math.max(360, spanH * 1.25);
+        sh.position.set(midX + (i - 1) * spanW * 0.34 + drift * ts * 0.9, midY - ts * 0.4);
+        sh.alpha = 0.045 + breathe * 0.048;
+      }
+    }
+
+    // Pulsing crimson screen-edge vignette when any Boss is alive
+    if (this.bossVignetteGfx) {
+      const hasBoss = engine.enemies.some((e) => e.isBoss && !e.dead && !e.reachedGate);
+      if (hasBoss) {
+        this.bossVignetteGfx.visible = true;
+        this.bossVignetteGfx.clear();
+        const pulse = 0.5 + 0.5 * Math.sin(t * 3.8);
+        const w = this.cssWidth;
+        const h = this.cssHeight;
+        const edge = Math.max(14, Math.min(w, h) * 0.045);
+        this.bossVignetteGfx
+          .rect(0, 0, w, h)
+          .stroke({ width: edge * 1.6, color: 0xef4444, alpha: 0.1 + pulse * 0.12 });
+      } else {
+        this.bossVignetteGfx.visible = false;
+      }
     }
 
     for (let i = 0; i < this.ambientSprites.length; i++) {

@@ -68,6 +68,9 @@ export class SoundEngine {
         case 'superconduct':
           if (this.canPlay('superconduct', 85)) this.synthSuperconduct();
           break;
+        case 'symbiosis_trigger':
+          if (this.canPlay('symbiosis_trigger', 170)) this.synthSymbiosis();
+          break;
         case 'lightning':
           if (this.canPlay('lightning', 80)) this.synthLightning();
           break;
@@ -380,6 +383,27 @@ export class SoundEngine {
     osc.stop(t + 0.12);
 
     this.playNoise(t, 0.09, 'bandpass', 2800, 1200, 0.12, 1.6);
+  }
+
+  private synthSymbiosis(): void {
+    const ctx = this.ctx!;
+    const t = ctx.currentTime;
+    const notes = [523.25, 659.25, 987.77];
+    for (let i = 0; i < notes.length; i++) {
+      const start = t + i * 0.028;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = i === 2 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(this.jitter(notes[i], 0.03), start);
+      osc.frequency.exponentialRampToValueAtTime(notes[i] * 1.06, start + 0.14);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(0.1 - i * 0.015, start + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.17);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(start);
+      osc.stop(start + 0.18);
+    }
   }
 
   private synthLightning(): void {

@@ -15,8 +15,9 @@ function grp(
   delay = 0,
   hpScale = 1,
   speedScale = 1,
+  eliteCount = 0,
 ): WaveSpawnGroup {
-  return { enemyType, count, interval, delay, hpScale, speedScale };
+  return { enemyType, count, interval, delay, hpScale, speedScale, eliteCount };
 }
 
 interface BaseCampaignWave {
@@ -31,312 +32,312 @@ const CAMPAIGN_TEMPLATES: BaseCampaignWave[] = [
   // W1: Goblin intro
   {
     title: 'Scouting Party',
-    rewardGold: 26,
-    groups: [grp('goblin', 8, 1.05, 0.4, 0.92)],
+    rewardGold: 22,
+    groups: [grp('goblin', 9, 0.96, 0.4, 1.0)],
   },
   // W2: Orc intro
   {
     title: 'Orc Vanguard',
-    rewardGold: 30,
+    rewardGold: 24,
     groups: [
-      grp('goblin', 6, 0.95, 0.3, 0.95),
-      grp('orc', 4, 1.45, 4.5, 0.95),
+      grp('goblin', 7, 0.88, 0.3, 1.05),
+      grp('orc', 5, 1.32, 4.0, 1.1),
     ],
   },
   // W3: Mixed horde
   {
     title: 'Raider Skirmish',
-    rewardGold: 34,
+    rewardGold: 26,
     groups: [
-      grp('orc', 5, 1.35, 0.4, 1.0),
-      grp('goblin', 10, 0.75, 5.2, 1.0),
+      grp('orc', 6, 1.2, 0.4, 1.18),
+      grp('goblin', 12, 0.68, 4.8, 1.18),
     ],
     altSquads: [
-      [grp('goblin', 4, 0.8, 11.5, 1.0)],
-      [grp('orc', 2, 1.3, 11.5, 1.0)],
+      [grp('goblin', 5, 0.72, 10.8, 1.2)],
+      [grp('orc', 3, 1.2, 10.8, 1.2)],
     ],
   },
   // W4: Shadow Wolf intro (First Decree after!)
   {
     title: 'Pack of Shadows',
-    rewardGold: 38,
+    rewardGold: 28,
     groups: [
-      grp('wolf', 7, 0.85, 0.4, 1.0),
-      grp('orc', 5, 1.25, 5.5, 1.04),
-      grp('wolf', 5, 0.75, 11.0, 1.02),
+      grp('wolf', 9, 0.75, 0.4, 1.25),
+      grp('orc', 6, 1.15, 5.0, 1.3),
+      grp('wolf', 6, 0.66, 10.0, 1.28),
     ],
   },
   // W5: Ironclad Knight intro (Armor check)
   {
     title: 'Ironclad March',
-    rewardGold: 42,
+    rewardGold: 30,
     groups: [
-      grp('ironclad', 4, 2.0, 0.5, 1.0),
-      grp('goblin', 10, 0.72, 4.5, 1.08),
-      grp('ironclad', 3, 1.9, 10.5, 1.05),
+      grp('ironclad', 5, 1.75, 0.5, 1.44),
+      grp('goblin', 12, 0.65, 4.0, 1.44),
+      grp('ironclad', 4, 1.65, 9.6, 1.48),
     ],
   },
   // W6: Swift & sturdy pressure
   {
     title: 'Pincer Assault',
-    rewardGold: 46,
+    rewardGold: 32,
     groups: [
-      grp('orc', 8, 1.1, 0.4, 1.12),
-      grp('wolf', 9, 0.68, 6.0, 1.1),
-      grp('ironclad', 4, 1.8, 11.0, 1.08),
+      grp('orc', 10, 0.98, 0.4, 1.58),
+      grp('wolf', 11, 0.58, 5.4, 1.56),
+      grp('ironclad', 5, 1.58, 10.0, 1.58),
     ],
   },
   // W7: Runic Cultist intro (Magic resist check)
   {
     title: 'Hexed Procession',
-    rewardGold: 50,
+    rewardGold: 34,
     groups: [
-      grp('cultist', 7, 1.2, 0.4, 1.08),
-      grp('orc', 7, 1.05, 6.2, 1.18),
-      grp('cultist', 5, 1.15, 12.2, 1.12),
+      grp('cultist', 9, 1.04, 0.4, 1.65),
+      grp('orc', 8, 0.95, 5.6, 1.72),
+      grp('cultist', 7, 1.0, 11.2, 1.72),
     ],
   },
   // W8: Plague Slime intro (Splash check, Decree after!)
   {
     title: 'Creeping Blight',
-    rewardGold: 54,
+    rewardGold: 36,
     groups: [
-      grp('slime', 6, 1.6, 0.5, 1.12),
-      grp('goblin', 12, 0.6, 6.5, 1.22),
-      grp('slime', 5, 1.5, 12.0, 1.16),
+      grp('slime', 7, 1.4, 0.5, 1.8),
+      grp('goblin', 15, 0.5, 5.8, 1.84),
+      grp('slime', 6, 1.32, 11.0, 1.85),
     ],
   },
   // W9: Gargoyle intro (Anti-air check)
   {
     title: 'Wings of Stone',
-    rewardGold: 58,
+    rewardGold: 38,
     groups: [
-      grp('gargoyle', 7, 1.35, 0.5, 1.12),
-      grp('ironclad', 5, 1.7, 5.5, 1.22),
-      grp('gargoyle', 6, 1.2, 12.0, 1.18),
+      grp('gargoyle', 9, 1.15, 0.5, 1.82),
+      grp('ironclad', 6, 1.5, 4.8, 1.96),
+      grp('gargoyle', 8, 1.02, 10.8, 1.9),
     ],
   },
   // W10: BOSS Gruk
   {
     title: 'Gruk the Iron Warlord',
     isBossWave: true,
-    rewardGold: 75,
+    rewardGold: 48,
     groups: [
-      grp('orc', 6, 1.1, 0.4, 1.28),
-      grp('boss_gruk', 1, 1.0, 4.5, 1.0),
-      grp('wolf', 8, 0.7, 8.5, 1.24),
-      grp('ironclad', 4, 1.8, 12.0, 1.25),
+      grp('orc', 8, 0.92, 0.4, 2.08),
+      grp('boss_gruk', 1, 1.0, 4.0, 1.0),
+      grp('wolf', 11, 0.58, 7.8, 2.0),
+      grp('ironclad', 6, 1.5, 11.2, 2.08),
     ],
   },
-  // W11: Necro Acolyte intro
+  // W11: Necro Acolyte + Elite Champions intro!
   {
     title: 'Coven of Menders',
-    rewardGold: 62,
+    rewardGold: 40,
     groups: [
-      grp('ironclad', 6, 1.55, 0.4, 1.35),
-      grp('acolyte', 4, 2.2, 1.8, 1.22),
-      grp('cultist', 8, 1.0, 9.5, 1.3),
+      grp('ironclad', 7, 1.38, 0.4, 2.35, 1.0, 1),
+      grp('acolyte', 4, 1.95, 1.8, 2.2),
+      grp('cultist', 10, 0.88, 8.6, 2.3, 1.0, 1),
     ],
   },
   // W12: Mixed air & splitters (Decree after!)
   {
     title: 'Ooze & Wing',
-    rewardGold: 66,
+    rewardGold: 42,
     groups: [
-      grp('slime', 8, 1.3, 0.4, 1.32),
-      grp('gargoyle', 9, 1.1, 6.0, 1.32),
-      grp('wolf', 12, 0.55, 13.0, 1.32),
+      grp('slime', 9, 1.18, 0.4, 2.45, 1.0, 1),
+      grp('gargoyle', 11, 0.94, 5.4, 2.42, 1.0, 1),
+      grp('wolf', 15, 0.46, 11.8, 2.4),
     ],
   },
   // W13: Bone Ogre intro
   {
     title: 'March of the Giants',
-    rewardGold: 70,
+    rewardGold: 44,
     groups: [
-      grp('ogre', 4, 2.6, 0.5, 1.15),
-      grp('goblin', 16, 0.52, 4.5, 1.42),
-      grp('acolyte', 3, 2.5, 7.0, 1.32),
-      grp('ogre', 3, 2.4, 13.5, 1.22),
+      grp('ogre', 5, 2.3, 0.5, 2.18, 1.0, 1),
+      grp('goblin', 18, 0.45, 4.0, 2.55),
+      grp('acolyte', 4, 2.15, 6.4, 2.48),
+      grp('ogre', 4, 2.15, 12.2, 2.3, 1.0, 1),
     ],
   },
   // W14: Armored & Warded split test
   {
     title: 'Steel & Sigil',
-    rewardGold: 74,
+    rewardGold: 46,
     groups: [
-      grp('ironclad', 8, 1.35, 0.4, 1.48),
-      grp('cultist', 10, 0.95, 5.5, 1.45),
-      grp('gargoyle', 8, 1.05, 11.5, 1.44),
+      grp('ironclad', 10, 1.18, 0.4, 2.8, 1.0, 2),
+      grp('cultist', 12, 0.82, 4.8, 2.75, 1.0, 1),
+      grp('gargoyle', 10, 0.9, 10.5, 2.72, 1.0, 1),
     ],
   },
   // W15: Heavy mid-campaign push
   {
     title: 'Relentless Siege',
-    rewardGold: 78,
+    rewardGold: 48,
     groups: [
-      grp('ogre', 5, 2.2, 0.4, 1.34),
-      grp('slime', 8, 1.2, 5.5, 1.48),
-      grp('acolyte', 5, 1.9, 8.5, 1.42),
-      grp('wolf', 14, 0.5, 14.0, 1.48),
+      grp('ogre', 6, 1.95, 0.4, 2.68, 1.0, 2),
+      grp('slime', 10, 1.08, 4.8, 2.9, 1.0, 1),
+      grp('acolyte', 5, 1.75, 7.6, 2.82),
+      grp('wolf', 18, 0.4, 12.8, 2.9, 1.04, 1),
     ],
   },
   // W16: Wraith intro (Magic check, Decree after!)
   {
     title: 'Spectral Drift',
-    rewardGold: 82,
+    rewardGold: 50,
     groups: [
-      grp('wraith', 9, 1.1, 0.4, 1.25),
-      grp('orc', 10, 0.9, 6.5, 1.62),
-      grp('wraith', 8, 0.95, 12.0, 1.34),
+      grp('wraith', 11, 0.95, 0.4, 3.0, 1.04, 1),
+      grp('orc', 12, 0.8, 5.6, 3.7, 1.0, 1),
+      grp('wraith', 10, 0.84, 10.8, 3.2, 1.04, 2),
     ],
   },
   // W17: Sky & Spirit
   {
     title: 'Phantom Skies',
-    rewardGold: 86,
+    rewardGold: 52,
     groups: [
-      grp('gargoyle', 11, 0.95, 0.4, 1.58),
-      grp('wraith', 10, 0.95, 6.0, 1.42),
-      grp('cultist', 10, 0.85, 12.0, 1.6),
+      grp('gargoyle', 13, 0.82, 0.4, 3.75, 1.04, 2),
+      grp('wraith', 12, 0.82, 5.4, 3.5, 1.04, 1),
+      grp('cultist', 12, 0.76, 10.8, 3.8, 1.02, 1),
     ],
   },
   // W18: Brutal tank wall
   {
     title: 'Crushing Phalanx',
-    rewardGold: 90,
+    rewardGold: 54,
     groups: [
-      grp('ogre', 6, 2.0, 0.4, 1.52),
-      grp('ironclad', 10, 1.2, 4.0, 1.68),
-      grp('acolyte', 6, 1.8, 6.5, 1.56),
+      grp('ogre', 8, 1.8, 0.4, 3.85, 1.02, 2),
+      grp('ironclad', 12, 1.04, 3.5, 4.15, 1.02, 2),
+      grp('acolyte', 6, 1.6, 5.8, 3.9, 1.0),
     ],
   },
   // W19: Siege Ram intro
   {
     title: 'Gatebreakers',
-    rewardGold: 94,
+    rewardGold: 56,
     groups: [
-      grp('ram', 4, 2.6, 0.5, 1.22),
-      grp('wraith', 10, 0.9, 6.0, 1.54),
-      grp('ram', 4, 2.4, 12.0, 1.32),
+      grp('ram', 5, 2.3, 0.5, 3.35, 1.02, 1),
+      grp('wraith', 12, 0.8, 5.2, 4.0, 1.05, 2),
+      grp('ram', 5, 2.15, 10.8, 3.55, 1.02, 2),
     ],
   },
   // W20: BOSS Malakor (Decree after!)
   {
     title: 'Malakor the Lich Sovereign',
     isBossWave: true,
-    rewardGold: 115,
+    rewardGold: 68,
     groups: [
-      grp('cultist', 10, 0.85, 0.4, 1.72),
-      grp('boss_malakor', 1, 1.0, 4.5, 1.0),
-      grp('acolyte', 5, 2.0, 7.0, 1.68),
-      grp('wraith', 10, 0.9, 12.0, 1.6),
+      grp('cultist', 12, 0.76, 0.4, 4.35, 1.03, 2),
+      grp('boss_malakor', 1, 1.0, 4.0, 1.0),
+      grp('acolyte', 6, 1.75, 6.2, 4.2, 1.0),
+      grp('wraith', 12, 0.78, 10.8, 4.2, 1.05, 2),
     ],
   },
-  // W21: Endgame ramp
+  // W21: Endgame ramp (Lv4–Lv5 + Symbiosis exam!)
   {
     title: 'Blighted Stampede',
-    rewardGold: 85,
+    rewardGold: 56,
     groups: [
-      grp('slime', 11, 1.0, 0.4, 2.2),
-      grp('wolf', 18, 0.42, 6.0, 2.25),
-      grp('ogre', 7, 1.85, 11.5, 2.15),
+      grp('slime', 13, 0.88, 0.4, 6.0, 1.04, 2),
+      grp('wolf', 22, 0.34, 5.2, 6.2, 1.08, 2),
+      grp('ogre', 9, 1.62, 10.2, 5.9, 1.02, 2),
     ],
   },
   // W22: Heavy Siege + Air
   {
     title: 'Iron Skyfall',
-    rewardGold: 88,
+    rewardGold: 58,
     groups: [
-      grp('ram', 6, 2.2, 0.4, 1.85),
-      grp('gargoyle', 14, 0.8, 5.0, 2.3),
-      grp('ironclad', 12, 1.05, 12.0, 2.35),
+      grp('ram', 7, 1.92, 0.4, 5.5, 1.04, 2),
+      grp('gargoyle', 16, 0.7, 4.4, 6.5, 1.07, 2),
+      grp('ironclad', 14, 0.9, 10.6, 6.6, 1.04, 2),
     ],
   },
   // W23: Arcane & Evasion stress test
   {
     title: 'Veil of Malice',
-    rewardGold: 92,
+    rewardGold: 60,
     groups: [
-      grp('wraith', 14, 0.78, 0.4, 2.2),
-      grp('cultist', 14, 0.75, 6.5, 2.4),
-      grp('acolyte', 6, 1.65, 9.0, 2.3),
+      grp('wraith', 16, 0.68, 0.4, 6.5, 1.08, 2),
+      grp('cultist', 16, 0.66, 5.6, 6.9, 1.05, 2),
+      grp('acolyte', 7, 1.44, 8.2, 6.6, 1.02, 1),
     ],
   },
   // W24: Giant horde (Decree after!)
   {
     title: 'Titans of Bone',
-    rewardGold: 96,
+    rewardGold: 64,
     groups: [
-      grp('ogre', 9, 1.65, 0.4, 2.35),
-      grp('acolyte', 7, 1.6, 3.0, 2.4),
-      grp('ram', 5, 2.2, 11.0, 2.1),
+      grp('ogre', 11, 1.44, 0.4, 7.2, 1.04, 3),
+      grp('acolyte', 8, 1.38, 2.5, 7.0, 1.02, 1),
+      grp('ram', 7, 1.9, 9.8, 6.5, 1.04, 2),
     ],
   },
-  // W25: Twin sub-boss throwback!
+  // W25: Sub-boss throwback!
   {
     title: 'Warlord Echoes',
-    rewardGold: 102,
+    rewardGold: 68,
     groups: [
-      grp('ironclad', 12, 1.0, 0.4, 2.6),
-      grp('boss_gruk', 1, 1.0, 4.0, 2.0),
-      grp('gargoyle', 14, 0.75, 8.5, 2.55),
-      grp('wraith', 12, 0.75, 14.0, 2.4),
+      grp('ironclad', 14, 0.85, 0.4, 7.9, 1.04, 2),
+      grp('boss_gruk', 1, 1.0, 3.6, 4.1),
+      grp('gargoyle', 16, 0.66, 7.6, 7.8, 1.08, 2),
+      grp('wraith', 14, 0.66, 12.6, 7.5, 1.08, 2),
     ],
   },
   // W26: High-speed chaos
   {
     title: 'Nightmare Rush',
-    rewardGold: 105,
+    rewardGold: 70,
     groups: [
-      grp('wolf', 22, 0.36, 0.4, 2.7),
-      grp('wraith', 15, 0.7, 6.0, 2.55),
-      grp('gargoyle', 16, 0.68, 12.0, 2.7),
+      grp('wolf', 26, 0.3, 0.4, 8.4, 1.12, 3),
+      grp('wraith', 18, 0.6, 5.2, 8.0, 1.1, 2),
+      grp('gargoyle', 18, 0.58, 10.6, 8.4, 1.1, 3),
     ],
   },
   // W27: Swarm & Siege
   {
     title: 'Battering Swarm',
-    rewardGold: 110,
+    rewardGold: 74,
     groups: [
-      grp('ram', 8, 1.85, 0.4, 2.35),
-      grp('slime', 14, 0.85, 6.5, 2.75),
-      grp('acolyte', 7, 1.5, 9.5, 2.7),
+      grp('ram', 9, 1.66, 0.4, 7.7, 1.04, 3),
+      grp('slime', 16, 0.76, 5.6, 8.8, 1.05, 2),
+      grp('acolyte', 8, 1.3, 8.6, 8.5, 1.02, 1),
     ],
   },
   // W28: Final Decree prelude
   {
     title: 'Dread Vanguard',
-    rewardGold: 115,
+    rewardGold: 78,
     groups: [
-      grp('ogre', 10, 1.55, 0.4, 2.8),
-      grp('cultist', 16, 0.68, 5.5, 2.85),
-      grp('ironclad', 14, 0.9, 11.5, 2.9),
-      grp('gargoyle', 14, 0.72, 15.0, 2.85),
+      grp('ogre', 12, 1.36, 0.4, 9.2, 1.06, 3),
+      grp('cultist', 18, 0.6, 4.8, 9.4, 1.07, 2),
+      grp('ironclad', 16, 0.78, 10.2, 9.4, 1.06, 2),
+      grp('gargoyle', 16, 0.62, 13.6, 9.3, 1.08, 2),
     ],
   },
   // W29: Calm-before-the-dragon gauntlet
   {
     title: 'Heralds of the Wyrm',
-    rewardGold: 122,
+    rewardGold: 84,
     groups: [
-      grp('ram', 7, 1.9, 0.4, 2.65),
-      grp('wraith', 16, 0.68, 5.0, 2.8),
-      grp('ogre', 9, 1.5, 10.0, 3.0),
-      grp('acolyte', 8, 1.4, 12.5, 2.95),
-      grp('gargoyle', 16, 0.65, 16.5, 3.0),
+      grp('ram', 9, 1.65, 0.4, 8.9, 1.06, 3),
+      grp('wraith', 18, 0.58, 4.4, 9.4, 1.1, 2),
+      grp('ogre', 11, 1.34, 8.8, 9.8, 1.06, 3),
+      grp('acolyte', 8, 1.28, 11.2, 9.6, 1.02, 1),
+      grp('gargoyle', 18, 0.56, 14.8, 9.8, 1.1, 3),
     ],
   },
   // W30: FINAL BOSS Ignis Rex
   {
     title: 'Ignis Rex, Dread Wyrm',
     isBossWave: true,
-    rewardGold: 150,
+    rewardGold: 100,
     groups: [
-      grp('gargoyle', 10, 0.85, 0.4, 3.0),
-      grp('boss_ignis', 1, 1.0, 4.5, 1.0),
-      grp('ironclad', 10, 1.1, 8.0, 3.05),
-      grp('wraith', 12, 0.8, 12.0, 2.9),
-      grp('ogre', 6, 1.8, 15.0, 3.05),
+      grp('gargoyle', 14, 0.72, 0.4, 9.9, 1.08, 2),
+      grp('boss_ignis', 1, 1.0, 4.0, 1.0),
+      grp('ironclad', 12, 0.94, 7.2, 10.0, 1.06, 2),
+      grp('wraith', 14, 0.7, 11.0, 9.6, 1.08, 2),
+      grp('ogre', 8, 1.56, 13.8, 10.2, 1.06, 2),
     ],
   },
 ];
@@ -365,7 +366,6 @@ export function getWaveDefinition(waveNum: number, seed: string): WaveDefinition
     const tpl = CAMPAIGN_TEMPLATES[waveNum - 1];
     const groups: WaveSpawnGroup[] = tpl.groups.map((g) => ({ ...g }));
 
-    // Subtle seeded variation on non-boss waves >= 3 so runs feel fresh without breaking pacing.
     if (tpl.altSquads && tpl.altSquads.length > 0) {
       const picked = rng.pick(tpl.altSquads);
       for (const g of picked) {
@@ -379,9 +379,10 @@ export function getWaveDefinition(waveNum: number, seed: string): WaveDefinition
             ? ['wolf', 'slime', 'gargoyle', 'cultist']
             : ['wraith', 'gargoyle', 'ironclad', 'cultist'];
       const extraType = rng.pick(bonusChoices);
-      const count = extraType === 'goblin' || extraType === 'wolf' ? 4 : 3;
-      const hpScale = 1 + (waveNum - 1) * 0.04;
-      groups.push(grp(extraType, count, 0.85, 14.5 + rng.range(0, 2.5), hpScale));
+      const count = extraType === 'goblin' || extraType === 'wolf' ? 5 : 4;
+      const hpScale = 1.6 + (waveNum - 5) * 0.22;
+      const eliteCount = waveNum >= 14 ? 1 : 0;
+      groups.push(grp(extraType, count, 0.78, 14.0 + rng.range(0, 2.0), hpScale, 1.0, eliteCount));
     }
 
     return {
@@ -395,8 +396,8 @@ export function getWaveDefinition(waveNum: number, seed: string): WaveDefinition
 
   // Endless Ascension (Wave 31+)
   const endlessDepth = Math.max(1, waveNum - 30);
-  const hpMult = 3.05 * Math.pow(1.14, endlessDepth);
-  const speedMult = Math.min(1.35, 1 + endlessDepth * 0.015);
+  const hpMult = 8.0 * Math.pow(1.16, endlessDepth);
+  const speedMult = Math.min(1.42, 1.06 + endlessDepth * 0.015);
   const isBossWave = endlessDepth % 5 === 0;
   const groups: WaveSpawnGroup[] = [];
 
@@ -407,12 +408,13 @@ export function getWaveDefinition(waveNum: number, seed: string): WaveDefinition
     const type = shuffled[i];
     const baseCount =
       type === 'ogre' || type === 'ram'
-        ? 7 + Math.min(8, Math.floor(endlessDepth / 2))
+        ? 8 + Math.min(8, Math.floor(endlessDepth / 2))
         : type === 'acolyte'
           ? 6 + Math.min(6, Math.floor(endlessDepth / 3))
-          : 12 + Math.min(16, endlessDepth);
-    const interval = type === 'ogre' || type === 'ram' ? 1.45 : 0.65;
-    groups.push(grp(type, baseCount, interval, 0.4 + i * 4.8, hpMult, speedMult));
+          : 13 + Math.min(16, endlessDepth);
+    const interval = type === 'ogre' || type === 'ram' ? 1.38 : 0.58;
+    const eliteCount = Math.min(3, 1 + Math.floor(endlessDepth / 3));
+    groups.push(grp(type, baseCount, interval, 0.4 + i * 4.4, hpMult, speedMult, eliteCount));
   }
 
   if (isBossWave) {
@@ -420,11 +422,11 @@ export function getWaveDefinition(waveNum: number, seed: string): WaveDefinition
     const bossType = ENDLESS_BOSSES[bossIndex];
     const bossScale =
       bossType === 'boss_ignis'
-        ? Math.pow(1.14, endlessDepth)
+        ? Math.pow(1.16, endlessDepth)
         : bossType === 'boss_malakor'
-          ? 2.1 * Math.pow(1.14, endlessDepth)
-          : 4.0 * Math.pow(1.14, endlessDepth);
-    groups.push(grp(bossType, 1, 1.0, 5.0, bossScale, Math.min(1.2, 1 + endlessDepth * 0.01)));
+          ? 2.4 * Math.pow(1.16, endlessDepth)
+          : 5.0 * Math.pow(1.16, endlessDepth);
+    groups.push(grp(bossType, 1, 1.0, 5.0, bossScale, Math.min(1.26, 1.04 + endlessDepth * 0.01)));
   }
 
   return {
@@ -434,7 +436,7 @@ export function getWaveDefinition(waveNum: number, seed: string): WaveDefinition
       : `Endless Onslaught ${endlessDepth}`,
     isBossWave,
     groups,
-    rewardGold: 210 + endlessDepth * 14,
+    rewardGold: 115 + endlessDepth * 10,
   };
 }
 
@@ -443,13 +445,24 @@ export function getWaveDefinition(waveNum: number, seed: string): WaveDefinition
  */
 export function getWavePreview(waveNum: number, seed: string): WavePreview {
   const def = getWaveDefinition(waveNum, seed);
-  const countMap = new Map<EnemyType, number>();
+  const countMap = new Map<EnemyType, { count: number; eliteCount: number }>();
+  let hasEliteChampions = false;
   for (const g of def.groups) {
-    countMap.set(g.enemyType, (countMap.get(g.enemyType) ?? 0) + g.count);
+    const cur = countMap.get(g.enemyType) ?? { count: 0, eliteCount: 0 };
+    cur.count += g.count;
+    if (g.eliteCount && g.eliteCount > 0) {
+      cur.eliteCount += g.eliteCount;
+      hasEliteChampions = true;
+    }
+    countMap.set(g.enemyType, cur);
   }
 
   const entries: WavePreviewEntry[] = Array.from(countMap.entries())
-    .map(([enemyType, count]) => ({ enemyType, count }))
+    .map(([enemyType, info]) => ({
+      enemyType,
+      count: info.count,
+      eliteCount: info.eliteCount > 0 ? info.eliteCount : undefined,
+    }))
     .sort((a, b) => {
       const da = ENEMIES[a.enemyType];
       const db = ENEMIES[b.enemyType];
@@ -458,6 +471,7 @@ export function getWavePreview(waveNum: number, seed: string): WavePreview {
     });
 
   const tags = new Set<string>();
+  if (hasEliteChampions) tags.add('Elite');
   for (const { enemyType } of entries) {
     const e = ENEMIES[enemyType];
     if (e.isBoss) tags.add('Boss');

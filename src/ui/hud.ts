@@ -1,6 +1,8 @@
 import { BIOME_LIST, BIOMES } from '../game/data/biomes.ts';
+import { DIFFICULTIES, DIFFICULTY_LIST } from '../game/data/difficulties.ts';
 import { ENEMIES, ENEMY_LIST } from '../game/data/enemies.ts';
 import { SPELL_LIST, SPELLS } from '../game/data/spells.ts';
+import { SYMBIOSIS_LIST } from '../game/data/symbiosis.ts';
 import { getTowerTierStats, TOWER_LIST, TOWERS } from '../game/data/towers.ts';
 import type { GameEngine } from '../game/engine.ts';
 import { generateReadableSeed } from '../game/rng.ts';
@@ -8,6 +10,7 @@ import type { HighScoresMap } from '../game/storage.ts';
 import {
   CAMPAIGN_WAVES,
   type BiomeId,
+  type DifficultyId,
   type GridCoord,
   type SerializedRunState,
   type SpecialNodeType,
@@ -18,9 +21,11 @@ import {
   type TowerType,
 } from '../game/types.ts';
 import { getIcon, getSpellIcon, getTowerIcon } from './icons.ts';
+import { renderEnemySprite, renderTowerSprite } from './sprites.ts';
 
 export interface HudCallbacks {
-  onStartNewRun: (biome: BiomeId, seed: string) => void;
+  onStartNewRun: (biome: BiomeId, seed: string, difficulty: DifficultyId) => void;
+  onSelectDifficulty: (difficulty: DifficultyId) => void;
   onResumeSavedRun: () => void;
   onToggleSpeed: () => void;
   onToggleSound: () => void;
@@ -62,7 +67,7 @@ export interface PlacementAnchor {
   stageHeight: number;
 }
 
-type CodexTab = 'run' | 'guide' | 'bestiary';
+type CodexTab = 'run' | 'towers' | 'symbiosis' | 'bestiary';
 
 const TOWER_SHORT_NAME: Record<TowerType, string> = {
   watchtower: 'Watch',
@@ -155,6 +160,7 @@ export class HudController {
 
   // Title state
   private selectedBiome: BiomeId = 'emerald';
+  private selectedDifficulty: DifficultyId = 'knight';
   private seedInputValue: string = generateReadableSeed('emerald');
   private savedRunSnapshot: SerializedRunState | null = null;
   private highScoresSnapshot: HighScoresMap | null = null;
@@ -336,9 +342,16 @@ export class HudController {
   // Title Screen
   // ---------------------------------------------------------------------------
 
-  showTitleScreen(savedRun: SerializedRunState | null, highScores: HighScoresMap): void {
+  showTitleScreen(
+    savedRun: SerializedRunState | null,
+    highScores: HighScoresMap,
+    difficulty?: DifficultyId,
+  ): void {
     this.savedRunSnapshot = savedRun;
     this.highScoresSnapshot = highScores;
+    if (difficulty) {
+      this.selectedDifficulty = difficulty;
+    }
     this.titleOverlay.classList.remove('hidden');
     this.decreeBackdrop.classList.add('hidden');
     this.endBackdrop.classList.add('hidden');
@@ -372,20 +385,41 @@ export class HudController {
     const resumeHtml =
       saved && saved.phase !== 'defeat'
         ? `
-          <button type="button" class="resume-banner" id="btn-resume-run">
+          <button type="button" class="resume-banner ornate-frame" id="btn-resume-run">
             <div class="resume-banner-info">
               <div class="resume-banner-label">
                 ${getIcon('play')}
-                <span>Resume Run</span>
+                <span>Resume Chronicle</span>
               </div>
               <div class="resume-banner-meta tabular">
-                ${escapeHtml(BIOMES[saved.biome].name)} · Wave ${saved.wave}${saved.endlessMode ? ' ∞' : `/${CAMPAIGN_WAVES}`} · Score ${formatNum(saved.score)}
+                ${escapeHtml(BIOMES[saved.biome].name)} · ${escapeHtml(DIFFICULTIES[saved.difficulty ?? 'knight'].name)} · Wave ${saved.wave}${saved.endlessMode ? ' ∞' : `/${CAMPAIGN_WAVES}`}
               </div>
             </div>
             <span class="resume-cta-pill">Continue</span>
           </button>
         `
         : '';
+
+    const diffCardsHtml = DIFFICULTY_LIST.map((diff) => {
+      const active = diff.id === this.selectedDifficulty;
+      const iconName =
+        diff.id === 'squire' ? 'shield' : diff.id === 'knight' ? 'crown' : 'skull';
+      return `
+        <button
+          type="button"
+          class="diff-pill-card ${active ? 'selected' : ''} diff-${diff.id}"
+          data-difficulty="${diff.id}"
+        >
+          <div class="diff-pill-top">
+            ${getIcon(iconName)}
+            <span class="diff-pill-name">${escapeHtml(diff.name)}</span>
+          </div>
+          <div class="diff-pill-sub">${escapeHtml(diff.subtitle)}</div>
+        </button>
+      `;
+    }).join('');
+
+    const activeDiff = DIFFICULTIES[this.selectedDifficulty];
 
     const biomeCardsHtml = BIOME_LIST.map((biome) => {
       const selected = biome.id === this.selectedBiome;
@@ -412,14 +446,31 @@ export class HudController {
       `;
     }).join('');
 
+    const embersHtml = Array.from({ length: 12 }, (_, i) => {
+      const left = 6 + ((i * 8.3) % 88);
+      const delay = (i * 0.65).toFixed(2);
+      const dur = (5.5 + (i % 4) * 1.4).toFixed(1);
+      return `<span class="title-ember" style="left:${left.toFixed(1)}%;animation-delay:-${delay}s;animation-duration:${dur}s"></span>`;
+    }).join('');
+
     this.titleOverlay.innerHTML = `
-      <div class="title-card">
+      <div class="title-embers" aria-hidden="true">${embersHtml}</div>
+      <div class="title-card ornate-panel">
+        <span class="filigree-corner tl" aria-hidden="true"></span>
+        <span class="filigree-corner tr" aria-hidden="true"></span>
+        <span class="filigree-corner bl" aria-hidden="true"></span>
+        <span class="filigree-corner br" aria-hidden="true"></span>
+
         <div class="title-hero">
-          <div class="crest-medallion">
-            <img src="./crest.jpg" alt="Spellkeep Royal Crest" />
+          <div class="crest-stage">
+            <div class="crest-rune-ring" aria-hidden="true"></div>
+            <div class="crest-medallion">
+              <img src="./crest.jpg" alt="Spellkeep Royal Crest" />
+            </div>
           </div>
           <h1 class="title-wordmark">SPELLKEEP</h1>
-          <p class="title-tagline">Medieval Roguelike Tower Defense</p>
+          <div class="rune-divider" aria-hidden="true"><span class="rune-diamond"></span></div>
+          <p class="title-tagline">Symbiosis &amp; Ascension · Medieval Tower Defense</p>
         </div>
 
         ${resumeHtml}
@@ -428,6 +479,16 @@ export class HudController {
           <div class="section-label">Choose Your Realm</div>
           <div class="biome-list">
             ${biomeCardsHtml}
+          </div>
+        </div>
+
+        <div>
+          <div class="section-label-row">
+            <span class="section-label">Difficulty</span>
+            <span class="diff-summary-chip tabular">${activeDiff.startingLives} Lives · ${activeDiff.startingGold}g · ${Math.round(activeDiff.enemyHpMult * 100)}% HP</span>
+          </div>
+          <div class="diff-grid">
+            ${diffCardsHtml}
           </div>
         </div>
 
@@ -450,13 +511,13 @@ export class HudController {
         </div>
 
         <div class="title-actions">
-          <button type="button" class="btn-primary-gold" id="btn-start-run">
+          <button type="button" class="btn-primary-gold shimmer-cta" id="btn-start-run">
             ${getIcon('shield')}
             <span>Defend the Keep</span>
           </button>
           <button type="button" class="btn-secondary-slate" id="btn-title-codex">
             ${getIcon('book')}
-            <span>Codex &amp; Synergies</span>
+            <span>Grimoire &amp; Combos</span>
           </button>
         </div>
       </div>
@@ -478,6 +539,17 @@ export class HudController {
       });
     });
 
+    this.titleOverlay.querySelectorAll<HTMLButtonElement>('.diff-pill-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const diff = card.dataset.difficulty as DifficultyId;
+        if (diff && diff !== this.selectedDifficulty) {
+          this.selectedDifficulty = diff;
+          this.callbacks.onSelectDifficulty(diff);
+          this.renderTitleScreen();
+        }
+      });
+    });
+
     const seedInput = this.titleOverlay.querySelector<HTMLInputElement>('#title-seed-input');
     seedInput?.addEventListener('input', () => {
       this.seedInputValue = seedInput.value.toUpperCase();
@@ -493,11 +565,11 @@ export class HudController {
     this.titleOverlay.querySelector('#btn-start-run')?.addEventListener('click', () => {
       const cleaned = this.seedInputValue.trim() || generateReadableSeed(this.selectedBiome);
       this.seedInputValue = cleaned;
-      this.callbacks.onStartNewRun(this.selectedBiome, cleaned);
+      this.callbacks.onStartNewRun(this.selectedBiome, cleaned, this.selectedDifficulty);
     });
 
     this.titleOverlay.querySelector('#btn-title-codex')?.addEventListener('click', () => {
-      this.openCodex('guide', false, null);
+      this.openCodex('symbiosis', false, null);
     });
   }
 
@@ -628,10 +700,12 @@ export class HudController {
         .slice(0, 4)
         .map((entry) => {
           const def = ENEMIES[entry.enemyType];
+          const eliteTag = (entry.eliteCount ?? 0) > 0 ? `<span class="elite-mini-tag">★${entry.eliteCount}</span>` : '';
           return `
             <span class="enemy-badge">
-              <span class="enemy-swatch" style="background: ${def.color}"></span>
+              ${renderEnemySprite(entry.enemyType, 18, 'enemy-badge-sprite')}
               <span>${escapeHtml(def.name)} ×${entry.count}</span>
+              ${eliteTag}
             </span>
           `;
         })
@@ -645,6 +719,7 @@ export class HudController {
           if (lower.includes('fly')) cls = 'flying';
           else if (lower.includes('magic')) cls = 'magic';
           else if (lower.includes('boss')) cls = 'boss';
+          else if (lower.includes('elite')) cls = 'elite';
           return `<span class="trait-chip ${cls}">${escapeHtml(tag)}</span>`;
         })
         .join('');
@@ -694,7 +769,7 @@ export class HudController {
       text = 'Tap a highlighted road tile to move Knight Rally';
     } else if (interaction.placementMode && !interaction.previewTile) {
       const tw = TOWERS[interaction.placementMode];
-      text = `Tap a buildable tile to place ${tw.name} (${engine.getBuildCost(tw.type)}g)`;
+      text = `${tw.name} (${engine.getBuildCost(tw.type)}g) · ${tw.damageSummary} · ${tw.comboHint}`;
     } else if (!interaction.placementMode && interaction.previewTile) {
       const node = engine.getSpecialNode(interaction.previewTile.col, interaction.previewTile.row);
       text = node
@@ -739,18 +814,39 @@ export class HudController {
     const cost = engine.getBuildCost(type);
     const canAfford = engine.gold >= cost;
     const node = engine.getSpecialNode(col, row);
+    const symMatches = canBuild ? engine.previewSymbiosisAt(type, col, row) : [];
+    const symSig = symMatches.map((m) => m.def.id).join(',');
 
-    const sig = `${type}:${col},${row}:${canBuild}:${cost}:${canAfford}:${node?.type ?? ''}:${Math.round(anchor.x)},${Math.round(anchor.y)}`;
+    const sig = `${type}:${col},${row}:${canBuild}:${cost}:${canAfford}:${node?.type ?? ''}:${symSig}:${Math.round(anchor.x)},${Math.round(anchor.y)}`;
     if (sig === this.lastConfirmSig) return;
     this.lastConfirmSig = sig;
 
+    const twDef = TOWERS[type];
     const nodeHtml = node
       ? `<div class="confirm-node-badge ${node.type}">${NODE_META[node.type].label} · ${NODE_META[node.type].bonus}</div>`
       : '';
+    const symHtml =
+      symMatches.length > 0
+        ? `<div class="confirm-sym-row">${symMatches
+            .slice(0, 3)
+            .map(
+              (m) =>
+                `<span class="confirm-sym-badge" style="--sym-color:${m.def.color}">✦ ${escapeHtml(m.def.name)}</span>`,
+            )
+            .join('')}</div>`
+        : '';
 
     this.confirmPopover.classList.remove('hidden');
     this.confirmPopover.innerHTML = `
+      <div class="confirm-tower-brief">
+        ${renderTowerSprite(type, 1, 28, 'confirm-tower-sprite')}
+        <div class="confirm-tower-copy">
+          <div class="confirm-tower-name">${escapeHtml(twDef.name)}</div>
+          <div class="confirm-tower-role">${escapeHtml(twDef.damageSummary)}</div>
+        </div>
+      </div>
       ${nodeHtml}
+      ${symHtml}
       <div class="confirm-actions">
         <button
           type="button"
@@ -841,9 +937,10 @@ export class HudController {
     const eff = engine.getEffectiveTowerStats(tower);
     const options = engine.getUpgradeOptions(tower.id);
     const refund = engine.getSellRefund(tower.id);
+    const symLinks = engine.getTowerSymbiosis(tower.id);
     const rallyActive = interaction.rallySelectTowerId === tower.id;
     const isConfirmSell = this.sellConfirmTowerId === tower.id;
-    const affordMask = options.map((o) => `${o.cost}:${o.canAfford ? 1 : 0}`).join('|');
+    const affordMask = options.map((o) => `${o.targetLevel}:${o.cost}:${o.canAfford ? 1 : 0}`).join('|');
 
     const sig = [
       tower.id,
@@ -855,6 +952,7 @@ export class HudController {
       rallyActive ? 1 : 0,
       isConfirmSell ? 1 : 0,
       eff.buffs.join(','),
+      symLinks.map((s) => s.id).join(','),
     ].join('|');
 
     if (sig !== this.lastInspectorSig) {
@@ -866,24 +964,64 @@ export class HudController {
         .map((b) => `<span class="buff-pill">${escapeHtml(b)}</span>`)
         .join('');
 
+      const symHtml = symLinks
+        .map(
+          (s) =>
+            `<span class="sym-link-pill" style="--sym-color:${s.color}" title="${escapeHtml(s.shortEffect)}">✦ ${escapeHtml(s.name)}</span>`,
+        )
+        .join('');
+
+      // Compact live stat pills so players clearly understand what the tower actually does!
+      const statChips: string[] = [];
+      if (tower.type === 'barracks') {
+        statChips.push(`<span class="stat-chip tabular">${eff.knightCount} Knights</span>`);
+        statChips.push(`<span class="stat-chip tabular">${Math.round(eff.knightHp)} HP</span>`);
+        statChips.push(`<span class="stat-chip tabular">${Math.round(eff.knightDamage)} DMG</span>`);
+        statChips.push(`<span class="stat-chip tabular">${Math.round(eff.knightArmor * 100)}% ARM</span>`);
+      } else if (tower.type === 'sunforge' && eff.damage <= 0) {
+        statChips.push(`<span class="stat-chip gold tabular">+${eff.goldPerWave}g/W</span>`);
+        statChips.push(`<span class="stat-chip tabular">+${Math.round(eff.auraAttackSpeedBonus * 100)}% SPD Aura</span>`);
+        statChips.push(`<span class="stat-chip tabular">+${Math.round(eff.auraDamageBonus * 100)}% DMG Aura</span>`);
+      } else {
+        statChips.push(`<span class="stat-chip tabular">${Math.round(eff.damage)} DMG</span>`);
+        statChips.push(`<span class="stat-chip tabular">${eff.fireRate.toFixed(1)}/s</span>`);
+        statChips.push(`<span class="stat-chip tabular">${eff.range.toFixed(1)} RNG</span>`);
+        statChips.push(
+          `<span class="stat-chip type-${eff.damageType}">${eff.damageType === 'magic' ? 'Magic' : 'Physical'}</span>`,
+        );
+      }
+
       let upgradeHtml = '';
-      if (tower.level < 3 && options.length > 0) {
+      if (tower.level < 5 && options.length > 0) {
         const isBranch = options.length === 2;
         const cards = options
           .map((opt) => {
-            const branchPrefix = opt.branch ? '' : 'Upgrade → ';
+            const isMythic = Boolean(opt.isMythic);
+            const prefix = isMythic
+              ? `${getIcon('crown')} Mythic: `
+              : opt.branch
+                ? ''
+                : `Lv${opt.targetLevel} · `;
+            const deltasHtml =
+              opt.statDeltas.length > 0
+                ? `<div class="upgrade-deltas">${opt.statDeltas
+                    .slice(0, 3)
+                    .map((d) => `<span class="delta-chip tabular">${escapeHtml(d)}</span>`)
+                    .join('')}</div>`
+                : '';
             return `
               <button
                 type="button"
-                class="upgrade-card-btn"
+                class="upgrade-card-btn ${isMythic ? 'mythic' : ''}"
                 data-upgrade-branch="${opt.branch ?? ''}"
                 ${opt.canAfford ? '' : 'disabled'}
               >
                 <div class="upgrade-card-top">
-                  <span class="upgrade-card-name">${branchPrefix}${escapeHtml(opt.stats.name)}</span>
+                  <span class="upgrade-card-name">${prefix}${escapeHtml(opt.stats.name)}</span>
                   <span class="upgrade-card-cost tabular">${opt.cost}g</span>
                 </div>
-                <div class="upgrade-card-tag">${escapeHtml(opt.stats.shortTag)}</div>
+                ${deltasHtml}
+                <div class="upgrade-card-tag">${escapeHtml(isBranch ? opt.stats.shortTag : opt.stats.description)}</div>
               </button>
             `;
           })
@@ -891,8 +1029,8 @@ export class HudController {
         upgradeHtml = `<div class="inspector-upgrades ${isBranch ? 'branches' : ''}">${cards}</div>`;
       } else {
         upgradeHtml = `
-          <div class="max-tier-banner">
-            <div class="max-tier-title">Max Tier · ${escapeHtml(eff.shortTag)}</div>
+          <div class="max-tier-banner mythic-apex">
+            <div class="max-tier-title">${getIcon('crown')} Mythic Apex · ${escapeHtml(eff.shortTag)}</div>
             <div class="max-tier-desc">${escapeHtml(tierStats.description)}</div>
           </div>
         `;
@@ -906,7 +1044,7 @@ export class HudController {
             <span>${rallyActive ? 'Tap Road Tile…' : 'Move Rally'}</span>
           </button>
         `;
-      } else if (tower.type === 'sunforge' && !(tower.level === 3 && tower.branch === 'A')) {
+      } else if (tower.type === 'sunforge' && eff.damage <= 0) {
         const spdPct = Math.round(eff.auraAttackSpeedBonus * 100);
         const dmgPct = Math.round(eff.auraDamageBonus * 100);
         leftActionHtml = `
@@ -924,20 +1062,26 @@ export class HudController {
         `;
       }
 
+      const levelBadge =
+        tower.level === 5
+          ? `<span class="level-pill mythic">${getIcon('crown')} Lv5 MYTHIC</span>`
+          : `<span class="level-pill">Lv${tower.level}${tower.branch ?? ''}/5</span>`;
+
       this.dockInspector.innerHTML = `
         <div class="inspector-header">
           <div class="inspector-identity">
-            <div class="inspector-icon-badge" style="color: ${def.accentColor}; border-color: ${def.color}">
-              ${getTowerIcon(tower.type)}
+            <div class="inspector-icon-badge sprite-badge" style="border-color: ${tower.level === 5 ? '#f5d068' : def.color}">
+              ${renderTowerSprite(tower.type, tower.level, 34)}
             </div>
             <div class="inspector-title-col">
               <div class="inspector-title-row">
                 <span class="inspector-name">${escapeHtml(eff.name)}</span>
-                <span class="level-pill">Lv${tower.level}${tower.branch ?? ''}</span>
+                ${levelBadge}
               </div>
               <div class="inspector-subrow">
                 <span class="tabular" id="inspector-combat-stats">${tower.kills} kills · ${formatNum(tower.totalDamage)} dmg</span>
                 ${buffsHtml}
+                ${symHtml}
               </div>
             </div>
           </div>
@@ -945,6 +1089,8 @@ export class HudController {
             ${getIcon('close')}
           </button>
         </div>
+
+        <div class="inspector-stats-bar">${statChips.join('')}</div>
 
         ${upgradeHtml}
 
@@ -1056,7 +1202,11 @@ export class HudController {
 
     this.decreeBackdrop.classList.remove('hidden');
     this.decreeBackdrop.innerHTML = `
-      <div class="modal-dialog decree-modal" role="dialog" aria-modal="true" aria-label="Royal Decree Draft">
+      <div class="modal-dialog decree-modal ornate-panel" role="dialog" aria-modal="true" aria-label="Royal Decree Draft">
+        <span class="filigree-corner tl" aria-hidden="true"></span>
+        <span class="filigree-corner tr" aria-hidden="true"></span>
+        <span class="filigree-corner bl" aria-hidden="true"></span>
+        <span class="filigree-corner br" aria-hidden="true"></span>
         <div class="modal-header">
           <div>
             <div class="modal-title">${getIcon('crown')}<span>Royal Decree</span></div>
@@ -1097,8 +1247,8 @@ export class HudController {
     const isVictory = engine.phase === 'victory';
     const title = isVictory ? 'The Keep Stands!' : 'The Keep Has Fallen';
     const subtitle = isVictory
-      ? `Dread Wyrm Ignis Rex slain in ${BIOMES[engine.biome].name}!`
-      : `Overwhelmed on Wave ${engine.wave} in ${BIOMES[engine.biome].name}`;
+      ? `Dread Wyrm Ignis Rex slain in ${BIOMES[engine.biome].name} (${DIFFICULTIES[engine.difficulty].name})!`
+      : `Overwhelmed on Wave ${engine.wave} in ${BIOMES[engine.biome].name} (${DIFFICULTIES[engine.difficulty].name})`;
 
     const actionsHtml = isVictory
       ? `
@@ -1122,7 +1272,11 @@ export class HudController {
 
     this.endBackdrop.classList.remove('hidden');
     this.endBackdrop.innerHTML = `
-      <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="${title}">
+      <div class="modal-dialog ornate-panel" role="dialog" aria-modal="true" aria-label="${title}">
+        <span class="filigree-corner tl" aria-hidden="true"></span>
+        <span class="filigree-corner tr" aria-hidden="true"></span>
+        <span class="filigree-corner bl" aria-hidden="true"></span>
+        <span class="filigree-corner br" aria-hidden="true"></span>
         <div class="modal-body">
           <div class="end-hero">
             <div class="end-emblem ${isVictory ? 'victory' : 'defeat'}">
@@ -1150,12 +1304,12 @@ export class HudController {
               <span class="end-stat-val gold tabular">${formatNum(engine.stats.totalGoldEarned)}g</span>
             </div>
             <div class="end-stat-box">
-              <span class="end-stat-label">Shatters</span>
-              <span class="end-stat-val tabular">${engine.stats.shattersTriggered}</span>
+              <span class="end-stat-label">Combos</span>
+              <span class="end-stat-val gold tabular">${engine.stats.combosTriggered}</span>
             </div>
             <div class="end-stat-box">
-              <span class="end-stat-label">Superconduct</span>
-              <span class="end-stat-val tabular">${engine.stats.superconductsTriggered}</span>
+              <span class="end-stat-label">Shatters</span>
+              <span class="end-stat-val tabular">${engine.stats.shattersTriggered}</span>
             </div>
             <div class="end-stat-box">
               <span class="end-stat-label">Spells Cast</span>
@@ -1190,7 +1344,7 @@ export class HudController {
   openCodex(tab: CodexTab, hasActiveRun: boolean, engine: GameEngine | null): void {
     this.codexOpen = true;
     this.codexHasRun = hasActiveRun;
-    this.codexTab = !hasActiveRun && tab === 'run' ? 'guide' : tab;
+    this.codexTab = !hasActiveRun && tab === 'run' ? 'towers' : tab;
     this.codexBackdrop.classList.remove('hidden');
     this.renderCodex(engine);
   }
@@ -1206,13 +1360,14 @@ export class HudController {
 
   private renderCodex(engine: GameEngine | null): void {
     const tabsHtml = `
-      <div class="modal-tabs">
+      <div class="modal-tabs four-tabs">
         ${
           this.codexHasRun
-            ? `<button type="button" class="modal-tab-btn ${this.codexTab === 'run' ? 'active' : ''}" data-tab="run">Run &amp; Decrees</button>`
-            : `<button type="button" class="modal-tab-btn" disabled>No Active Run</button>`
+            ? `<button type="button" class="modal-tab-btn ${this.codexTab === 'run' ? 'active' : ''}" data-tab="run">Run</button>`
+            : ''
         }
-        <button type="button" class="modal-tab-btn ${this.codexTab === 'guide' ? 'active' : ''}" data-tab="guide">Synergies</button>
+        <button type="button" class="modal-tab-btn ${this.codexTab === 'towers' ? 'active' : ''}" data-tab="towers">Towers</button>
+        <button type="button" class="modal-tab-btn ${this.codexTab === 'symbiosis' ? 'active' : ''}" data-tab="symbiosis">Symbiosis</button>
         <button type="button" class="modal-tab-btn ${this.codexTab === 'bestiary' ? 'active' : ''}" data-tab="bestiary">Bestiary</button>
       </div>
     `;
@@ -1220,6 +1375,7 @@ export class HudController {
     let bodyHtml = '';
     if (this.codexTab === 'run' && engine) {
       const decrees = engine.getActiveDecrees();
+      const activeLinks = engine.getActiveSymbiosisLinks();
       const decreeListHtml =
         decrees.length > 0
           ? `<div class="decree-list-compact">${decrees
@@ -1235,7 +1391,7 @@ export class HudController {
           : `<p class="codex-card-text">No Royal Decrees enacted yet. Clear Wave 4 to draft your first relic.</p>`;
 
       bodyHtml = `
-        <button type="button" class="btn-primary-gold" id="btn-codex-resume">
+        <button type="button" class="btn-primary-gold shimmer-cta" id="btn-codex-resume">
           ${getIcon('play')}
           <span>Resume Battle</span>
         </button>
@@ -1243,7 +1399,7 @@ export class HudController {
         <div class="seed-copy-box">
           <div>
             <div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">
-              ${escapeHtml(BIOMES[engine.biome].name)} · Wave ${engine.wave} · Score ${formatNum(engine.score)}
+              ${escapeHtml(BIOMES[engine.biome].name)} · ${escapeHtml(DIFFICULTIES[engine.difficulty].name)} · Wave ${engine.wave}
             </div>
             <div class="seed-copy-value">${escapeHtml(engine.seed)}</div>
           </div>
@@ -1251,6 +1407,25 @@ export class HudController {
             ${getIcon('copy')}
             <span>Copy Seed</span>
           </button>
+        </div>
+
+        <div class="codex-card">
+          <div class="codex-card-title">
+            <span>Active Symbiosis Links (${activeLinks.length})</span>
+            <span>${engine.stats.combosTriggered} Combos</span>
+          </div>
+          <p class="codex-card-text">
+            ${
+              activeLinks.length > 0
+                ? activeLinks
+                    .map(
+                      (l) =>
+                        `<span class="sym-link-pill" style="--sym-color:${l.color};margin:2px 4px 2px 0">✦ ${escapeHtml(l.name)}</span>`,
+                    )
+                    .join('')
+                : 'Build partner towers within 2 tiles of each other to unlock glowing Symbiosis combos. Open the <strong>Symbiosis</strong> tab for all 8 recipes!'
+            }
+          </p>
         </div>
 
         <div class="codex-card">
@@ -1268,36 +1443,80 @@ export class HudController {
           </button>
         </div>
       `;
-    } else if (this.codexTab === 'guide') {
-      bodyHtml = `
+    } else if (this.codexTab === 'towers') {
+      bodyHtml = TOWER_LIST.map((tw) => {
+        const strengthsHtml = tw.strengths
+          .map((s) => `<span class="bestiary-pill">${escapeHtml(s)}</span>`)
+          .join('');
+        return `
+          <div class="grimoire-tower-card" style="--tower-accent:${tw.accentColor}">
+            <div class="grimoire-tower-head">
+              <div class="grimoire-sprite-pair">
+                <div class="grimoire-sprite-frame">${renderTowerSprite(tw.type, 1, 42)}</div>
+                <span class="grimoire-arrow">→</span>
+                <div class="grimoire-sprite-frame mythic">${renderTowerSprite(tw.type, 5, 42)}</div>
+              </div>
+              <div class="grimoire-tower-meta">
+                <div class="bestiary-name">${escapeHtml(tw.name)} <span class="grimoire-cost tabular">${tw.lv1.cost}g</span></div>
+                <div class="grimoire-summary">${escapeHtml(tw.damageSummary)}</div>
+                <div class="bestiary-pills" style="margin-top:4px">${strengthsHtml}</div>
+              </div>
+            </div>
+            <p class="codex-card-text">${escapeHtml(tw.description)}</p>
+            <div class="tier-ladder">
+              <div class="tier-step"><strong>Lv1–3:</strong> ${escapeHtml(tw.lv1.name)} → ${escapeHtml(tw.lv2.name)} → ${escapeHtml(tw.lv3.name)}</div>
+              <div class="tier-step branch-a"><strong>Branch A (Lv4→5):</strong> ${escapeHtml(tw.lv4A.name)} → <em>${escapeHtml(tw.lv5A.name)}</em> — ${escapeHtml(tw.lv5A.shortTag)}</div>
+              <div class="tier-step branch-b"><strong>Branch B (Lv4→5):</strong> ${escapeHtml(tw.lv4B.name)} → <em>${escapeHtml(tw.lv5B.name)}</em> — ${escapeHtml(tw.lv5B.shortTag)}</div>
+            </div>
+            <div class="grimoire-combo-hint">✦ ${escapeHtml(tw.comboHint)}</div>
+          </div>
+        `;
+      }).join('');
+    } else if (this.codexTab === 'symbiosis') {
+      const activeIds = new Set((engine?.getActiveSymbiosisLinks() ?? []).map((l) => l.id));
+      const introCard = `
         <div class="codex-card">
-          <div class="codex-card-title"><span>Combat Synergies</span><span>Multiplicative</span></div>
+          <div class="codex-card-title"><span>How Tower Symbiosis Works</span><span>Within 2.3 Tiles</span></div>
           <p class="codex-card-text">
-            <strong>Shatter (+50% Physical):</strong> Physical strikes (especially Bombard shells &amp; Crossbows) shatter Frozen enemies for massive bonus damage.<br />
-            <strong>Superconduct (+35% Lightning):</strong> Stormcaller chain lightning surges through Chilled or Frozen targets.<br />
-            <strong>Arcane Mark (+20% All Dmg):</strong> Arcane Spires brand targets so every tower and spell hits harder.<br />
-            <strong>Killboxes:</strong> Hold ground foes with Knight Barracks inside Bombard splash &amp; Dragonfire burn pools.<br />
-            <strong>Sun Forge Aura:</strong> Boosts all 8 adjacent tiles with Attack Speed, Damage, and Crit while forging wave gold.
-          </p>
-        </div>
-
-        <div class="codex-card">
-          <div class="codex-card-title"><span>Procedural Power Nodes</span></div>
-          <p class="codex-card-text">
-            <strong style="color:#c4b5fd">Arcane Leyline:</strong> +25% Range &amp; +20% Attack Speed.<br />
-            <strong style="color:#fca5a5">Watchrock:</strong> +25% Damage &amp; +15% Crit Chance.<br />
-            <strong style="color:#fde68a">Golden Wellspring:</strong> +15g per wave (occupied or adjacent) &amp; +10% Attack Speed.
-          </p>
-        </div>
-
-        <div class="codex-card">
-          <div class="codex-card-title"><span>Controls</span></div>
-          <p class="codex-card-text">
-            <strong>Touch:</strong> Tap a tower then tap a tile (tap tile again or green pill to build), or tap any empty grass tile first! Tap any built tower to upgrade, branch, change target priority, move Barracks rally, or sell (75% refund).<br />
-            <strong>Desktop Keys:</strong> <code>1–6</code> Towers · <code>Q / W / E</code> Spells · <code>Space</code> Send Wave / Pause · <code>F</code> Speed · <code>Esc</code> Cancel / Menu.
+            Build compatible partner towers near each other to forge glowing <strong>Symbiosis Energy Tethers</strong>. Preview lines light up automatically before you confirm placement!
           </p>
         </div>
       `;
+      const recipesHtml = SYMBIOSIS_LIST.map((sym) => {
+        const isActive = activeIds.has(sym.id);
+        const ta = TOWERS[sym.towerA];
+        const tb = TOWERS[sym.towerB];
+        return `
+          <div class="symbiosis-card ${isActive ? 'is-active' : ''}" style="--sym-color:${sym.color}">
+            <div class="symbiosis-card-top">
+              <div class="symbiosis-pair-sprites">
+                <div class="sym-sprite-box">${renderTowerSprite(sym.towerA, 1, 34)}</div>
+                <span class="sym-plus">✦</span>
+                <div class="sym-sprite-box">${renderTowerSprite(sym.towerB, 1, 34)}</div>
+              </div>
+              <div class="symbiosis-title-wrap">
+                <div class="symbiosis-name">${escapeHtml(sym.name)}</div>
+                <div class="symbiosis-partners">${escapeHtml(ta.name)} + ${escapeHtml(tb.name)}</div>
+              </div>
+              ${isActive ? '<span class="sym-active-badge">ACTIVE</span>' : ''}
+            </div>
+            <p class="codex-card-text">${escapeHtml(sym.description)}</p>
+          </div>
+        `;
+      }).join('');
+
+      const nodesCard = `
+        <div class="codex-card">
+          <div class="codex-card-title"><span>Procedural Power Nodes &amp; Controls</span></div>
+          <p class="codex-card-text">
+            <strong style="color:#c4b5fd">Arcane Leyline:</strong> +25% Range &amp; +20% Attack Speed.<br />
+            <strong style="color:#fca5a5">Watchrock:</strong> +25% Damage &amp; +15% Crit Chance.<br />
+            <strong style="color:#fde68a">Golden Wellspring:</strong> +15g/Wave (occupied or adjacent) &amp; +10% Speed.<br />
+            <strong>Desktop Keys:</strong> <code>1–6</code> Towers · <code>Q/W/E</code> Spells · <code>Space</code> Wave/Pause · <code>F</code> Speed.
+          </p>
+        </div>
+      `;
+      bodyHtml = introCard + recipesHtml + nodesCard;
     } else {
       bodyHtml = ENEMY_LIST.map((e) => {
         const pills: string[] = [`<span class="bestiary-pill tabular">HP ${formatNum(e.hp)}</span>`];
@@ -1321,8 +1540,11 @@ export class HudController {
           <div class="bestiary-item ${e.isBoss ? 'boss' : ''}">
             <div class="bestiary-top">
               <div class="bestiary-name-wrap">
-                <span class="bestiary-dot" style="background:${e.color}"></span>
-                <span class="bestiary-name">${escapeHtml(e.name)}</span>
+                <div class="bestiary-sprite-box ${e.isBoss ? 'boss' : ''}">${renderEnemySprite(e.type, e.isBoss ? 42 : 34)}</div>
+                <div>
+                  <div class="bestiary-name">${escapeHtml(e.name)}</div>
+                  <div class="bestiary-sub">${escapeHtml(e.title)}</div>
+                </div>
               </div>
               <span class="bestiary-wave">Wave ${e.firstWave}+</span>
             </div>
@@ -1335,10 +1557,14 @@ export class HudController {
     }
 
     this.codexBackdrop.innerHTML = `
-      <div class="modal-dialog" role="dialog" aria-modal="true" aria-label="Pause and Codex">
+      <div class="modal-dialog ornate-panel" role="dialog" aria-modal="true" aria-label="Pause and Grimoire">
+        <span class="filigree-corner tl" aria-hidden="true"></span>
+        <span class="filigree-corner tr" aria-hidden="true"></span>
+        <span class="filigree-corner bl" aria-hidden="true"></span>
+        <span class="filigree-corner br" aria-hidden="true"></span>
         <div class="modal-header">
           <div>
-            <div class="modal-title">${getIcon('book')}<span>${this.codexHasRun ? 'Keep Command & Codex' : 'Spellkeep Codex'}</span></div>
+            <div class="modal-title">${getIcon('book')}<span>${this.codexHasRun ? 'Keep Command & Grimoire' : 'Royal Grimoire'}</span></div>
           </div>
           <button type="button" class="modal-close-btn" id="btn-codex-close" aria-label="Close">
             ${getIcon('close')}

@@ -4,6 +4,8 @@ export * from './mapGen.ts';
 export * from './engine.ts';
 export * from './storage.ts';
 export * from './data/biomes.ts';
+export * from './data/difficulties.ts';
+export * from './data/symbiosis.ts';
 export * from './data/towers.ts';
 export * from './data/enemies.ts';
 export * from './data/spells.ts';

@@ -2,11 +2,27 @@ export const GRID_COLS = 9;
 export const GRID_ROWS = 12;
 export const CAMPAIGN_WAVES = 30;
 export const MAX_MANA = 100;
-export const STARTING_LIVES = 20;
-export const STARTING_GOLD = 220;
+export const STARTING_LIVES = 18;
+export const STARTING_GOLD = 200;
 export const SELL_REFUND_RATE = 0.75;
+export const SAVE_STATE_VERSION = 2;
 
 export type BiomeId = 'emerald' | 'ashen' | 'frostpeak';
+export type DifficultyId = 'squire' | 'knight' | 'archmage';
+
+export interface DifficultyConfig {
+  id: DifficultyId;
+  name: string;
+  subtitle: string;
+  description: string;
+  startingLives: number;
+  startingGold: number;
+  enemyHpMult: number;
+  enemySpeedMult: number;
+  goldRewardMult: number;
+  scoreMult: number;
+  accentColor: string;
+}
 
 export interface BiomePalette {
   grassA: string;
@@ -118,9 +134,47 @@ export type TowerType =
   | 'barracks'
   | 'sunforge';
 
+export type TowerLevel = 1 | 2 | 3 | 4 | 5;
 export type TowerBranch = 'A' | 'B';
 export type TargetPriority = 'first' | 'strong' | 'close' | 'weak';
 export type DamageType = 'physical' | 'magic' | 'true';
+
+export type SymbiosisId =
+  | 'stormfrost'
+  | 'shatterburst'
+  | 'venomfire'
+  | 'runic_aegis'
+  | 'solar_inquisition'
+  | 'frostguard'
+  | 'solar_marksmen'
+  | 'astral_prism';
+
+export interface SymbiosisDefinition {
+  id: SymbiosisId;
+  name: string;
+  towerA: TowerType;
+  towerB: TowerType;
+  color: string;
+  accentColor: string;
+  shortEffect: string;
+  description: string;
+}
+
+export interface ActiveSymbiosisLink {
+  id: SymbiosisId;
+  towerAId: string;
+  towerBId: string;
+  color: string;
+  name: string;
+  shortEffect: string;
+}
+
+export interface SymbiosisPreviewMatch {
+  def: SymbiosisDefinition;
+  partnerTowerId: string;
+  partnerCol: number;
+  partnerRow: number;
+}
 
 export interface TowerTierStats {
   cost: number;
@@ -135,10 +189,13 @@ export interface TowerTierStats {
   critChance: number;
   critMult: number;
   armorPierce: number;
+  multiShot: number;
+  pierceCount: number;
   slowFactor: number;
   slowDuration: number;
   freezeDuration: number;
   freezeCooldown: number;
+  frostZoneDuration: number;
   markDuration: number;
   markBonus: number;
   poisonDps: number;
@@ -181,10 +238,16 @@ export interface TowerDefinition {
   color: string;
   accentColor: string;
   description: string;
+  damageSummary: string;
+  strengths: string[];
+  comboHint: string;
   lv1: TowerTierStats;
   lv2: TowerTierStats;
-  lv3A: TowerTierStats;
-  lv3B: TowerTierStats;
+  lv3: TowerTierStats;
+  lv4A: TowerTierStats;
+  lv4B: TowerTierStats;
+  lv5A: TowerTierStats;
+  lv5B: TowerTierStats;
 }
 
 export interface TowerInstance {
@@ -192,7 +255,7 @@ export interface TowerInstance {
   type: TowerType;
   col: number;
   row: number;
-  level: 1 | 2 | 3;
+  level: TowerLevel;
   branch: TowerBranch | null;
   targetPriority: TargetPriority;
   totalInvestedGold: number;
@@ -200,6 +263,7 @@ export interface TowerInstance {
   specialCooldown: number;
   aimAngle: number;
   lastShotTime: number;
+  solarGoldReadyAt?: number;
   kills: number;
   totalDamage: number;
   scorchedTimer: number;
@@ -218,10 +282,13 @@ export interface EffectiveTowerStats {
   critChance: number;
   critMult: number;
   armorPierce: number;
+  multiShot: number;
+  pierceCount: number;
   slowFactor: number;
   slowDuration: number;
   freezeDuration: number;
   freezeCooldown: number;
+  frostZoneDuration: number;
   markDuration: number;
   markBonus: number;
   poisonDps: number;
@@ -256,14 +323,17 @@ export interface EffectiveTowerStats {
   goldPerWave: number;
   killGoldBonus: number;
   buffs: string[];
+  symbiosisNames: string[];
 }
 
 export interface UpgradeOption {
-  targetLevel: 2 | 3;
+  targetLevel: 2 | 3 | 4 | 5;
   branch: TowerBranch | null;
   cost: number;
   stats: TowerTierStats;
   canAfford: boolean;
+  isMythic?: boolean;
+  statDeltas: string[];
 }
 
 export interface KnightUnit {
@@ -284,6 +354,9 @@ export interface KnightUnit {
   healRate: number;
   auraDps: number;
   magicCleave: boolean;
+  runicAegis: boolean;
+  solarInquisition: boolean;
+  frostguard: boolean;
   engagedEnemyId: string | null;
   alive: boolean;
   respawnTimer: number;
@@ -353,6 +426,7 @@ export interface EnemyInstance {
   livesCost: number;
   isFlying: boolean;
   isBoss: boolean;
+  isElite: boolean;
   radius: number;
   dist: number;
   x: number;
@@ -364,15 +438,21 @@ export interface EnemyInstance {
   freezeTimer: number;
   markTimer: number;
   markBonus: number;
+  markSpread: boolean;
   poisonTimer: number;
   poisonDps: number;
   poisonStacks: number;
+  burnTimer: number;
+  burnDps: number;
   frostbiteTimer: number;
   frostbiteDps: number;
   rimeAmpTimer: number;
   rimeAmpBonus: number;
+  frostguardTimer: number;
   armorShred: number;
   armorShredTimer: number;
+  armorBuffAmount: number;
+  armorBuffTimer: number;
   mrStrip: number;
   mrStripTimer: number;
   stunTimer: number;
@@ -419,13 +499,18 @@ export interface Projectile {
   critChance: number;
   critMult: number;
   armorPierce: number;
+  pierceCount: number;
   slowFactor: number;
   slowDuration: number;
+  frostZoneDuration: number;
   markDuration: number;
   markBonus: number;
+  markSpread: boolean;
   poisonDps: number;
   poisonPctHp: number;
   poisonDuration: number;
+  igniteBurnDps: number;
+  igniteBurnDuration: number;
   burnDps: number;
   burnDuration: number;
   burnRadius: number;
@@ -438,6 +523,9 @@ export interface Projectile {
   rimeAmpBonus: number;
   frostbiteDps: number;
   isTwinBolt: boolean;
+  hasStormfrost: boolean;
+  hasShatterburst: boolean;
+  hasVenomfire: boolean;
 }
 
 export type HazardKind = 'burn' | 'frost_zone';
@@ -509,6 +597,7 @@ export interface WaveSpawnGroup {
   delay: number;
   hpScale: number;
   speedScale: number;
+  eliteCount?: number;
 }
 
 export interface WaveDefinition {
@@ -522,6 +611,7 @@ export interface WaveDefinition {
 export interface WavePreviewEntry {
   enemyType: EnemyType;
   count: number;
+  eliteCount?: number;
 }
 
 export interface WavePreview {
@@ -538,6 +628,7 @@ export type VisualEventType =
   | 'crit'
   | 'shatter'
   | 'superconduct'
+  | 'symbiosis_trigger'
   | 'kill'
   | 'gold'
   | 'explosion'
@@ -595,6 +686,7 @@ export interface ScheduledSpawn {
   spawnTime: number;
   hpScale: number;
   speedScale: number;
+  isElite: boolean;
 }
 
 export interface RunStats {
@@ -605,6 +697,7 @@ export interface RunStats {
   earlyCalls: number;
   shattersTriggered: number;
   superconductsTriggered: number;
+  combosTriggered: number;
   towersBuilt: number;
 }
 
@@ -612,6 +705,7 @@ export interface SerializedRunState {
   version: number;
   seed: string;
   biome: BiomeId;
+  difficulty: DifficultyId;
   rngState: number;
   nextEntityId: number;
   phase: GamePhase;

@@ -12,6 +12,8 @@ export interface UtilityTextures {
   rune: Texture;
   crater: Texture;
   star: Texture;
+  lightShaft: Texture;
+  crown: Texture;
   destroy(): void;
 }
 
@@ -326,6 +328,74 @@ export function createUtilityTextures(): UtilityTextures {
     ctx.fill();
   });
 
+  // 12. 160x256 soft volumetric light shaft (sunbeams, volcanic haze, aurora ribbons)
+  const lightShaft = makeCanvasTexture(160, 256, (ctx, w, h) => {
+    const horiz = ctx.createLinearGradient(0, 0, w, 0);
+    horiz.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    horiz.addColorStop(0.25, 'rgba(255, 255, 255, 0.25)');
+    horiz.addColorStop(0.5, 'rgba(255, 255, 255, 0.72)');
+    horiz.addColorStop(0.75, 'rgba(255, 255, 255, 0.25)');
+    horiz.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = horiz;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.globalCompositeOperation = 'destination-in';
+    const vert = ctx.createLinearGradient(0, 0, 0, h);
+    vert.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    vert.addColorStop(0.2, 'rgba(255, 255, 255, 0.85)');
+    vert.addColorStop(0.75, 'rgba(255, 255, 255, 0.55)');
+    vert.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = vert;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = 'source-over';
+  });
+
+  // 13. 36x28 gleaming golden medieval crown (Elite Champions & Lv5 Mythic Towers)
+  const crown = makeCanvasTexture(36, 28, (ctx, w, h) => {
+    ctx.save();
+    // Subtle dark halo for contrast
+    ctx.fillStyle = 'rgba(10, 12, 18, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(4, h - 4);
+    ctx.lineTo(2, 8);
+    ctx.lineTo(11, 14);
+    ctx.lineTo(w / 2, 3);
+    ctx.lineTo(w - 11, 14);
+    ctx.lineTo(w - 2, 8);
+    ctx.lineTo(w - 4, h - 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Burnished gold body
+    const g = ctx.createLinearGradient(0, 4, 0, h - 4);
+    g.addColorStop(0, '#fff7cc');
+    g.addColorStop(0.45, '#ffd54f');
+    g.addColorStop(1, '#c98a18');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(6, h - 6);
+    ctx.lineTo(4.5, 10.5);
+    ctx.lineTo(12, 16);
+    ctx.lineTo(w / 2, 5.5);
+    ctx.lineTo(w - 12, 16);
+    ctx.lineTo(w - 4.5, 10.5);
+    ctx.lineTo(w - 6, h - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crown jewels
+    ctx.fillStyle = '#ff5252';
+    ctx.beginPath();
+    ctx.arc(w / 2, h - 9, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#4fc3f7';
+    ctx.beginPath();
+    ctx.arc(10.5, h - 9, 1.6, 0, Math.PI * 2);
+    ctx.arc(w - 10.5, h - 9, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+
   return {
     glow,
     shadow,
@@ -338,6 +408,8 @@ export function createUtilityTextures(): UtilityTextures {
     rune,
     crater,
     star,
+    lightShaft,
+    crown,
     destroy() {
       glow.destroy(true);
       shadow.destroy(true);
@@ -350,6 +422,8 @@ export function createUtilityTextures(): UtilityTextures {
       rune.destroy(true);
       crater.destroy(true);
       star.destroy(true);
+      lightShaft.destroy(true);
+      crown.destroy(true);
     },
   };
 }

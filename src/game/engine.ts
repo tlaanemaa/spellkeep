@@ -5,6 +5,7 @@ import {
   DECREES,
   shouldTriggerDecreeDraft,
 } from './data/decrees.ts';
+import { DIFFICULTIES } from './data/difficulties.ts';
 import { ENEMIES } from './data/enemies.ts';
 import {
   getFrostNovaDamage,
@@ -13,6 +14,11 @@ import {
   getVanguardStats,
   SPELLS,
 } from './data/spells.ts';
+import {
+  findSymbiosisForPair,
+  SYMBIOSIS_BY_ID,
+  SYMBIOSIS_RANGE,
+} from './data/symbiosis.ts';
 import { getTowerTierStats, TOWERS } from './data/towers.ts';
 import { getWaveDefinition, getWavePreview } from './data/waves.ts';
 import { findNearestPathPoint, generateMap, samplePath } from './mapGen.ts';
@@ -22,13 +28,15 @@ import {
   GRID_COLS,
   GRID_ROWS,
   MAX_MANA,
+  SAVE_STATE_VERSION,
   SELL_REFUND_RATE,
-  STARTING_GOLD,
-  STARTING_LIVES,
+  type ActiveSymbiosisLink,
   type BiomeConfig,
   type BiomeId,
   type DamageType,
   type DecreeDefinition,
+  type DifficultyConfig,
+  type DifficultyId,
   type EffectiveTowerStats,
   type EnemyInstance,
   type EnemyType,
@@ -47,9 +55,12 @@ import {
   type SpecialNode,
   type SpellId,
   type SpellRuntimeState,
+  type SymbiosisId,
+  type SymbiosisPreviewMatch,
   type TargetPriority,
   type TowerBranch,
   type TowerInstance,
+  type TowerTierStats,
   type TowerType,
   type UpgradeOption,
   type Vec2,
@@ -57,10 +68,10 @@ import {
   type WavePreview,
 } from './types.ts';
 
-const SAVE_VERSION = 1;
 const DEFAULT_PREP_DURATION = 14;
 const BASE_MANA_REGEN = 2.8;
 const BASE_KILL_MANA = 1.5;
+const SYMBIOSIS_EVENT_THROTTLE = 0.35;
 
 interface DamageOptions {
   armorPierce?: number;
@@ -71,13 +82,162 @@ interface DamageOptions {
   isArrow?: boolean;
   isSpell?: boolean;
   isDot?: boolean;
+  hasStormfrost?: boolean;
+  hasShatterburst?: boolean;
+  isTwin?: boolean;
   sourceTowerId?: string | null;
+}
+
+function computeStatDeltas(
+  type: TowerType,
+  prev: TowerTierStats,
+  next: TowerTierStats,
+): string[] {
+  const deltas: string[] = [];
+
+  if (type === 'barracks') {
+    if (next.knightCount > prev.knightCount) {
+      deltas.push(`+${next.knightCount - prev.knightCount} KNIGHT`);
+    }
+    if (next.knightHp > prev.knightHp) {
+      deltas.push(`+${next.knightHp - prev.knightHp} HP`);
+    }
+    if (next.knightDamage > prev.knightDamage) {
+      deltas.push(`+${Math.round(next.knightDamage - prev.knightDamage)} DMG`);
+    }
+    if (next.knightArmor > prev.knightArmor + 0.005) {
+      deltas.push(`+${Math.round((next.knightArmor - prev.knightArmor) * 100)}% ARM`);
+    }
+    if (next.knightDodge > prev.knightDodge + 0.005) {
+      deltas.push(`+${Math.round((next.knightDodge - prev.knightDodge) * 100)}% DODGE`);
+    }
+    if (next.knightAuraDps > prev.knightAuraDps) {
+      deltas.push(
+        prev.knightAuraDps === 0
+          ? `${next.knightAuraDps} AURA DPS`
+          : `+${next.knightAuraDps - prev.knightAuraDps} AURA`,
+      );
+    }
+    if (next.knightMagicCleave && !prev.knightMagicCleave) {
+      deltas.push('MAGIC CLEAVE');
+    }
+    if (prev.knightRespawnTime - next.knightRespawnTime >= 0.8) {
+      deltas.push(`-${(prev.knightRespawnTime - next.knightRespawnTime).toFixed(1)}s RESPAWN`);
+    }
+    return deltas.slice(0, 4);
+  }
+
+  if (type === 'sunforge') {
+    if (next.auraAttackSpeedBonus > prev.auraAttackSpeedBonus + 0.005) {
+      deltas.push(
+        `+${Math.round((next.auraAttackSpeedBonus - prev.auraAttackSpeedBonus) * 100)}% AURA SPD`,
+      );
+    }
+    if (next.auraDamageBonus > prev.auraDamageBonus + 0.005) {
+      deltas.push(
+        `+${Math.round((next.auraDamageBonus - prev.auraDamageBonus) * 100)}% AURA DMG`,
+      );
+    }
+    if (next.goldPerWave > prev.goldPerWave) {
+      deltas.push(`+${next.goldPerWave - prev.goldPerWave}g/WAVE`);
+    }
+    if (next.killGoldBonus > prev.killGoldBonus + 0.005) {
+      deltas.push(`+${Math.round(next.killGoldBonus * 100)}% LOOT`);
+    }
+    if (next.damage > 0 && prev.damage === 0) {
+      deltas.push(`SUNBEAM ${next.damage}`);
+    } else if (next.damage > prev.damage) {
+      deltas.push(`+${Math.round(next.damage - prev.damage)} BEAM`);
+    }
+    if (next.multiShot > prev.multiShot) {
+      deltas.push('TWIN BEAM');
+    }
+    return deltas.slice(0, 4);
+  }
+
+  if (next.damage > prev.damage) {
+    deltas.push(`+${Math.round(next.damage - prev.damage)} DMG`);
+  }
+  if (next.range > prev.range + 0.04) {
+    deltas.push(`+${(next.range - prev.range).toFixed(2).replace(/0$/, '')} RNG`);
+  }
+  if (prev.fireRate > 0 && next.fireRate > prev.fireRate + 0.01) {
+    const pct = Math.round(((next.fireRate - prev.fireRate) / prev.fireRate) * 100);
+    if (pct >= 3) deltas.push(`+${pct}% SPD`);
+  }
+  if (next.multiShot > prev.multiShot) {
+    deltas.push(`${next.multiShot + 1}× VOLLEY`);
+  }
+  if (next.pierceCount > prev.pierceCount) {
+    deltas.push(`+${next.pierceCount - prev.pierceCount} PIERCE`);
+  }
+  if (next.chainTargets > prev.chainTargets) {
+    deltas.push(
+      prev.chainTargets === 0
+        ? `${next.chainTargets}-CHAIN`
+        : `+${next.chainTargets - prev.chainTargets} CHAINS`,
+    );
+  }
+  if (next.freezeDuration > prev.freezeDuration) {
+    deltas.push(
+      prev.freezeDuration === 0
+        ? `${next.freezeDuration}s FREEZE`
+        : `+${(next.freezeDuration - prev.freezeDuration).toFixed(1)}s FREEZE`,
+    );
+  }
+  if (next.poisonPctHp > prev.poisonPctHp + 0.001) {
+    deltas.push(`${(next.poisonPctHp * 100).toFixed(1)}% HP POISON`);
+  }
+  if (next.armorPierce > prev.armorPierce + 0.05) {
+    deltas.push(`${Math.round(next.armorPierce * 100)}% ARM PIERCE`);
+  }
+  if (next.burnDps > prev.burnDps) {
+    deltas.push(
+      prev.burnDps === 0
+        ? `${next.burnDps} BURN DPS`
+        : `+${next.burnDps - prev.burnDps} BURN`,
+    );
+  }
+  if (next.stunDuration > prev.stunDuration) {
+    deltas.push(`${next.stunDuration}s STUN`);
+  }
+  if (next.armorShred > prev.armorShred + 0.04) {
+    deltas.push(`${Math.round(next.armorShred * 100)}% SHRED`);
+  }
+  if (next.magicResistStrip > prev.magicResistStrip + 0.04) {
+    deltas.push(`${Math.round(next.magicResistStrip * 100)}% MR STRIP`);
+  }
+  if (next.warpChance > prev.warpChance + 0.01) {
+    deltas.push(`${Math.round(next.warpChance * 100)}% WARP`);
+  }
+  if (next.rimeAmpBonus > prev.rimeAmpBonus + 0.01) {
+    deltas.push(`+${Math.round(next.rimeAmpBonus * 100)}% AMP`);
+  }
+  if (next.frostZoneDuration > prev.frostZoneDuration) {
+    deltas.push('FROST FIELD');
+  }
+  if (next.critChance > prev.critChance + 0.02) {
+    deltas.push(`+${Math.round((next.critChance - prev.critChance) * 100)}% CRIT`);
+  }
+  if (next.splashRadius > prev.splashRadius + 0.04) {
+    deltas.push(`+${(next.splashRadius - prev.splashRadius).toFixed(2).replace(/0$/, '')} AoE`);
+  }
+  if (next.slowFactor > prev.slowFactor + 0.02) {
+    deltas.push(`${Math.round(next.slowFactor * 100)}% SLOW`);
+  }
+  if (next.markBonus > prev.markBonus + 0.01) {
+    deltas.push(`+${Math.round(next.markBonus * 100)}% MARK`);
+  }
+
+  return deltas.slice(0, 4);
 }
 
 export class GameEngine {
   readonly seed: string;
   readonly biome: BiomeId;
   readonly biomeConfig: BiomeConfig;
+  readonly difficulty: DifficultyId;
+  readonly difficultyConfig: DifficultyConfig;
   readonly map: MapData;
 
   private rng: SeededRNG;
@@ -89,12 +249,12 @@ export class GameEngine {
 
   wave = 0;
   waveElapsed = 0;
-  prepTimer = 0; // Wave 1 waits for player click or manual start; waves 2+ count down
+  prepTimer = 0;
   totalTime = 0;
 
-  gold = STARTING_GOLD;
-  lives = STARTING_LIVES;
-  maxLives = STARTING_LIVES;
+  gold: number;
+  lives: number;
+  maxLives: number;
   mana = 50;
   maxMana = MAX_MANA;
   score = 0;
@@ -115,23 +275,40 @@ export class GameEngine {
   private currentWaveReward = 0;
   private visualEvents: VisualEvent[] = [];
 
-  stats: RunStats = {
-    totalKills: 0,
-    totalGoldEarned: STARTING_GOLD,
-    totalDamageDealt: 0,
-    spellsCast: 0,
-    earlyCalls: 0,
-    shattersTriggered: 0,
-    superconductsTriggered: 0,
-    towersBuilt: 0,
-  };
+  private activeSymbiosisLinks: ActiveSymbiosisLink[] = [];
+  private towerSymbiosisIds: Map<string, Set<SymbiosisId>> = new Map();
+  private lastSymbiosisEventTime: Map<string, number> = new Map();
 
-  constructor(seed: string, biome: BiomeId = 'emerald') {
+  stats: RunStats;
+
+  constructor(
+    seed: string,
+    biome: BiomeId = 'emerald',
+    difficulty: DifficultyId = 'knight',
+  ) {
     this.seed = seed;
     this.biome = biome;
     this.biomeConfig = BIOMES[biome];
+    this.difficulty = difficulty;
+    this.difficultyConfig = DIFFICULTIES[difficulty];
     this.map = generateMap(seed, biome);
     this.rng = new SeededRNG(`${seed}:sim:${biome}`);
+
+    this.gold = this.difficultyConfig.startingGold;
+    this.lives = this.difficultyConfig.startingLives;
+    this.maxLives = this.difficultyConfig.startingLives;
+
+    this.stats = {
+      totalKills: 0,
+      totalGoldEarned: this.difficultyConfig.startingGold,
+      totalDamageDealt: 0,
+      spellsCast: 0,
+      earlyCalls: 0,
+      shattersTriggered: 0,
+      superconductsTriggered: 0,
+      combosTriggered: 0,
+      towersBuilt: 0,
+    };
 
     this.spells = {
       meteor: {
@@ -163,6 +340,32 @@ export class GameEngine {
 
   private emit(event: VisualEvent): void {
     this.visualEvents.push(event);
+  }
+
+  private emitSymbiosisTrigger(
+    id: SymbiosisId,
+    x: number,
+    y: number,
+    targetX?: number,
+    targetY?: number,
+    label?: string,
+  ): void {
+    this.stats.combosTriggered++;
+    const last = this.lastSymbiosisEventTime.get(id) ?? -10;
+    if (this.totalTime - last < SYMBIOSIS_EVENT_THROTTLE) {
+      return;
+    }
+    this.lastSymbiosisEventTime.set(id, this.totalTime);
+    const def = SYMBIOSIS_BY_ID[id];
+    this.emit({
+      type: 'symbiosis_trigger',
+      x,
+      y,
+      targetX,
+      targetY,
+      color: def.color,
+      text: label ?? def.name,
+    });
   }
 
   private addFloatingText(
@@ -212,6 +415,81 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------------------
+  // Symbiosis System (8 Named Tower Combos)
+  // ---------------------------------------------------------------------------
+
+  private recomputeSymbiosisLinks(): void {
+    const links: ActiveSymbiosisLink[] = [];
+    const idMap = new Map<string, Set<SymbiosisId>>();
+
+    for (const t of this.towers) {
+      idMap.set(t.id, new Set());
+    }
+
+    for (let i = 0; i < this.towers.length; i++) {
+      const a = this.towers[i];
+      for (let j = i + 1; j < this.towers.length; j++) {
+        const b = this.towers[j];
+        const dist = Math.hypot(a.col - b.col, a.row - b.row);
+        if (dist > SYMBIOSIS_RANGE) continue;
+
+        const def = findSymbiosisForPair(a.type, b.type);
+        if (!def) continue;
+
+        links.push({
+          id: def.id,
+          towerAId: a.id,
+          towerBId: b.id,
+          color: def.color,
+          name: def.name,
+          shortEffect: def.shortEffect,
+        });
+        idMap.get(a.id)!.add(def.id);
+        idMap.get(b.id)!.add(def.id);
+      }
+    }
+
+    this.activeSymbiosisLinks = links;
+    this.towerSymbiosisIds = idMap;
+  }
+
+  getActiveSymbiosisLinks(): ActiveSymbiosisLink[] {
+    return this.activeSymbiosisLinks;
+  }
+
+  getTowerSymbiosis(towerId: string): ActiveSymbiosisLink[] {
+    return this.activeSymbiosisLinks.filter(
+      (link) => link.towerAId === towerId || link.towerBId === towerId,
+    );
+  }
+
+  hasTowerSymbiosis(towerId: string, id: SymbiosisId): boolean {
+    return this.towerSymbiosisIds.get(towerId)?.has(id) ?? false;
+  }
+
+  previewSymbiosisAt(
+    type: TowerType,
+    col: number,
+    row: number,
+  ): SymbiosisPreviewMatch[] {
+    const matches: SymbiosisPreviewMatch[] = [];
+    for (const other of this.towers) {
+      if (other.col === col && other.row === row) continue;
+      const dist = Math.hypot(other.col - col, other.row - row);
+      if (dist > SYMBIOSIS_RANGE) continue;
+      const def = findSymbiosisForPair(type, other.type);
+      if (!def) continue;
+      matches.push({
+        def,
+        partnerTowerId: other.id,
+        partnerCol: other.col,
+        partnerRow: other.row,
+      });
+    }
+    return matches;
+  }
+
+  // ---------------------------------------------------------------------------
   // Query Helpers for UI & Strategy
   // ---------------------------------------------------------------------------
 
@@ -251,8 +529,9 @@ export class GameEngine {
 
   getUpgradeOptions(towerId: string): UpgradeOption[] {
     const t = this.getTowerById(towerId);
-    if (!t || t.level >= 3) return [];
+    if (!t || t.level >= 5) return [];
     const mult = this.getCostMultiplier();
+    const currentStats = getTowerTierStats(t.type, t.level, t.branch);
 
     if (t.level === 1) {
       const stats = TOWERS[t.type].lv2;
@@ -264,28 +543,64 @@ export class GameEngine {
           cost,
           stats,
           canAfford: this.gold >= cost,
+          statDeltas: computeStatDeltas(t.type, currentStats, stats),
         },
       ];
     }
 
-    const statsA = TOWERS[t.type].lv3A;
-    const statsB = TOWERS[t.type].lv3B;
-    const costA = Math.round(statsA.cost * mult);
-    const costB = Math.round(statsB.cost * mult);
+    if (t.level === 2) {
+      const stats = TOWERS[t.type].lv3;
+      const cost = Math.round(stats.cost * mult);
+      return [
+        {
+          targetLevel: 3,
+          branch: null,
+          cost,
+          stats,
+          canAfford: this.gold >= cost,
+          statDeltas: computeStatDeltas(t.type, currentStats, stats),
+        },
+      ];
+    }
+
+    if (t.level === 3) {
+      const statsA = TOWERS[t.type].lv4A;
+      const statsB = TOWERS[t.type].lv4B;
+      const costA = Math.round(statsA.cost * mult);
+      const costB = Math.round(statsB.cost * mult);
+      return [
+        {
+          targetLevel: 4,
+          branch: 'A',
+          cost: costA,
+          stats: statsA,
+          canAfford: this.gold >= costA,
+          statDeltas: computeStatDeltas(t.type, currentStats, statsA),
+        },
+        {
+          targetLevel: 4,
+          branch: 'B',
+          cost: costB,
+          stats: statsB,
+          canAfford: this.gold >= costB,
+          statDeltas: computeStatDeltas(t.type, currentStats, statsB),
+        },
+      ];
+    }
+
+    // Lv4 -> Lv5 Mythic Ascension (automatically ascends current branch)
+    const activeBranch: TowerBranch = t.branch === 'B' ? 'B' : 'A';
+    const mythicStats = activeBranch === 'B' ? TOWERS[t.type].lv5B : TOWERS[t.type].lv5A;
+    const cost = Math.round(mythicStats.cost * mult);
     return [
       {
-        targetLevel: 3,
-        branch: 'A',
-        cost: costA,
-        stats: statsA,
-        canAfford: this.gold >= costA,
-      },
-      {
-        targetLevel: 3,
-        branch: 'B',
-        cost: costB,
-        stats: statsB,
-        canAfford: this.gold >= costB,
+        targetLevel: 5,
+        branch: activeBranch,
+        cost,
+        stats: mythicStats,
+        canAfford: this.gold >= cost,
+        isMythic: true,
+        statDeltas: computeStatDeltas(t.type, currentStats, mythicStats),
       },
     ];
   }
@@ -418,7 +733,35 @@ export class GameEngine {
       goldPerWave += 12;
     }
 
-    // Knight stats scaling
+    // 4. Tower Symbiosis Links
+    const symIds = this.towerSymbiosisIds.get(tower.id);
+    const symbiosisNames: string[] = [];
+    if (symIds && symIds.size > 0) {
+      for (const sid of symIds) {
+        symbiosisNames.push(SYMBIOSIS_BY_ID[sid].name);
+      }
+
+      if (symIds.has('stormfrost')) {
+        if (tower.type === 'arcane' && chainTargets > 0) {
+          chainTargets += 2;
+        }
+        if (tower.type === 'frost' && slowDuration > 0) {
+          slowDuration *= 1.15;
+        }
+      }
+      if (symIds.has('venomfire') && tower.type === 'watchtower') {
+        dmgMult += 0.2;
+      }
+      if (symIds.has('solar_marksmen') && tower.type === 'watchtower') {
+        rangeMult += 0.18;
+        critAdd += 0.15;
+      }
+      if (symIds.has('astral_prism') && tower.type === 'arcane' && markDuration > 0) {
+        markBonus += 0.15;
+      }
+    }
+
+    // 5. Knight stats scaling
     let knightHp = base.knightHp;
     let knightDamage = base.knightDamage;
     let knightRespawnTime = base.knightRespawnTime;
@@ -433,6 +776,12 @@ export class GameEngine {
         knightRespawnTime *= 0.75;
         buffs.push('Vanguard Oath');
       }
+      if (symIds?.has('runic_aegis')) {
+        knightHp *= 1.35;
+      }
+      if (symIds?.has('solar_inquisition')) {
+        knightDamage *= 1.35;
+      }
     }
 
     return {
@@ -443,14 +792,17 @@ export class GameEngine {
       fireRate: base.fireRate * speedMult,
       damageType: base.damageType,
       splashRadius: base.splashRadius * splashMult,
-      critChance: Math.min(0.85, base.critChance + critAdd),
+      critChance: Math.min(0.88, base.critChance + critAdd),
       critMult: base.critMult,
       armorPierce: base.armorPierce,
+      multiShot: base.multiShot,
+      pierceCount: base.pierceCount,
       slowFactor: base.slowFactor,
       slowDuration,
       freezeDuration: base.freezeDuration,
       freezeCooldown:
         base.freezeCooldown > 0 ? base.freezeCooldown / Math.max(0.5, speedMult) : 0,
+      frostZoneDuration: base.frostZoneDuration,
       markDuration,
       markBonus,
       poisonDps: base.poisonDps,
@@ -460,7 +812,7 @@ export class GameEngine {
       burnDuration,
       burnRadius: burnRadius * splashMult,
       stunDuration: base.stunDuration,
-      armorShred: Math.min(0.6, base.armorShred + armorShredAdd),
+      armorShred: Math.min(0.65, base.armorShred + armorShredAdd),
       armorShredDuration:
         base.armorShredDuration > 0
           ? base.armorShredDuration
@@ -490,6 +842,7 @@ export class GameEngine {
       goldPerWave,
       killGoldBonus: base.killGoldBonus,
       buffs,
+      symbiosisNames,
     };
   }
 
@@ -518,7 +871,6 @@ export class GameEngine {
     );
     if (valid.length > 0) return valid;
 
-    // Fallback: closest single road tile if player placed barracks far from road
     let nearest = this.map.pathTiles[0];
     let bestD = Infinity;
     for (const pt of this.map.pathTiles) {
@@ -564,12 +916,12 @@ export class GameEngine {
 
     this.towers.push(tower);
     this.stats.towersBuilt++;
+    this.recomputeSymbiosisLinks();
 
     if (type === 'barracks') {
       const valid = this.getValidRallyTiles(tower.id);
       const cx = col + 0.5;
       const cy = row + 0.5;
-      // Pick closest road tile to the barracks
       let bestTile = valid[0];
       let bestDist = Infinity;
       for (const tile of valid) {
@@ -584,8 +936,8 @@ export class GameEngine {
       this.syncBarracksKnights(tower);
     }
 
-    // If a Sun Forge was placed, resync any adjacent Barracks knights
-    if (type === 'sunforge') {
+    // Resync barracks if a Sun Forge, Arcane, or Frost tower formed a symbiosis or aura
+    if (type === 'sunforge' || type === 'arcane' || type === 'frost') {
       this.syncAllBarracksKnights();
     }
 
@@ -602,15 +954,15 @@ export class GameEngine {
   upgradeTower(towerId: string, branch?: TowerBranch): boolean {
     if (this.phase === 'defeat' || this.phase === 'victory') return false;
     const tower = this.getTowerById(towerId);
-    if (!tower || tower.level >= 3) return false;
+    if (!tower || tower.level >= 5) return false;
 
     const options = this.getUpgradeOptions(towerId);
     let chosen: UpgradeOption | undefined;
-    if (tower.level === 1) {
-      chosen = options[0];
-    } else {
+    if (tower.level === 3) {
       const targetBranch = branch ?? 'A';
       chosen = options.find((o) => o.branch === targetBranch);
+    } else {
+      chosen = options[0];
     }
     if (!chosen || !chosen.canAfford) return false;
 
@@ -618,6 +970,8 @@ export class GameEngine {
     tower.totalInvestedGold += chosen.cost;
     tower.level = chosen.targetLevel;
     tower.branch = chosen.branch;
+
+    this.recomputeSymbiosisLinks();
 
     if (tower.type === 'barracks') {
       this.syncBarracksKnights(tower, true);
@@ -644,8 +998,8 @@ export class GameEngine {
     const refund = this.getSellRefund(towerId);
     this.gold += refund;
     this.towers.splice(idx, 1);
+    this.recomputeSymbiosisLinks();
 
-    // Release and remove knights belonging to this barracks
     if (tower.type === 'barracks') {
       for (const k of this.knights) {
         if (k.towerId === tower.id && k.engagedEnemyId) {
@@ -656,7 +1010,11 @@ export class GameEngine {
         }
       }
       this.knights = this.knights.filter((k) => k.towerId !== tower.id);
-    } else if (tower.type === 'sunforge') {
+    } else if (
+      tower.type === 'sunforge' ||
+      tower.type === 'arcane' ||
+      tower.type === 'frost'
+    ) {
       this.syncAllBarracksKnights();
     }
 
@@ -712,16 +1070,29 @@ export class GameEngine {
     this.prepTimer = 0;
 
     const waveDef = getWaveDefinition(this.wave, this.seed);
-    this.currentWaveReward = waveDef.rewardGold;
+    this.currentWaveReward = Math.round(
+      waveDef.rewardGold * this.difficultyConfig.goldRewardMult,
+    );
     this.spawnQueue = [];
 
     for (const g of waveDef.groups) {
+      const elites = Math.min(g.count, g.eliteCount ?? 0);
+      const eliteIndices = new Set<number>();
+      if (elites > 0 && !ENEMIES[g.enemyType].isBoss) {
+        // Deterministically promote squad leaders (spaced cleanly through the squad)
+        for (let k = 0; k < elites; k++) {
+          const idx = Math.floor((k * g.count) / elites);
+          eliteIndices.add(idx);
+        }
+      }
+
       for (let i = 0; i < g.count; i++) {
         this.spawnQueue.push({
           enemyType: g.enemyType,
           spawnTime: g.delay + i * g.interval,
           hpScale: g.hpScale,
           speedScale: g.speedScale,
+          isElite: eliteIndices.has(i),
         });
       }
     }
@@ -787,9 +1158,10 @@ export class GameEngine {
       for (const enemy of this.enemies) {
         if (enemy.dead || enemy.reachedGate) continue;
         if (Math.hypot(enemy.x - x, enemy.y - y) <= radius + enemy.radius) {
-          enemy.freezeTimer = Math.max(enemy.freezeTimer, freezeDur);
+          const fDur = enemy.isBoss ? freezeDur * 0.5 : freezeDur;
+          enemy.freezeTimer = Math.max(enemy.freezeTimer, fDur);
           enemy.slowFactor = Math.max(enemy.slowFactor, 0.42);
-          enemy.slowTimer = Math.max(enemy.slowTimer, freezeDur + 2.5);
+          enemy.slowTimer = Math.max(enemy.slowTimer, fDur + 2.5);
           this.applyDamage(enemy, dmg, 'magic', { isSpell: true });
           this.emit({ type: 'freeze', x: enemy.x, y: enemy.y, enemyType: enemy.type });
         }
@@ -836,6 +1208,9 @@ export class GameEngine {
           healRate: 0,
           auraDps: 0,
           magicCleave: false,
+          runicAegis: false,
+          solarInquisition: false,
+          frostguard: false,
           engagedEnemyId: null,
           alive: true,
           respawnTimer: 0,
@@ -867,7 +1242,6 @@ export class GameEngine {
     this.decrees.push(decreeId);
     this.pendingDecreeChoices = [];
 
-    // Apply immediate decree effects
     if (decreeId === 'glass_cannon_edict') {
       this.lives = Math.max(1, this.lives - 4);
     } else if (decreeId === 'bloodstone_tithe') {
@@ -927,7 +1301,6 @@ export class GameEngine {
       return;
     }
 
-    // Substep if caller passes a large dt to preserve determinism & stability
     let remaining = Math.min(dt, 0.5);
     while (remaining > 0) {
       const step = Math.min(remaining, 0.05);
@@ -942,7 +1315,6 @@ export class GameEngine {
   private stepSimulation(dt: number): void {
     this.totalTime += dt;
 
-    // Spell cooldowns tick in both prep and wave
     for (const id of ['meteor', 'frostnova', 'vanguard'] as SpellId[]) {
       const sp = this.spells[id];
       if (sp.cooldownRemaining > 0) {
@@ -951,18 +1323,14 @@ export class GameEngine {
       sp.manaCost = this.getEffectiveSpellCost(id);
     }
 
-    // Floating texts decay
     for (const ft of this.floatingTexts) {
       ft.life -= dt;
       ft.y -= dt * 0.65;
     }
     this.floatingTexts = this.floatingTexts.filter((ft) => ft.life > 0);
 
-    // Prep phase countdown (only auto-starts after wave 1; wave 1 starts on player command)
     if (this.phase === 'prep') {
-      // Knights heal & respawn during prep
       this.updateKnights(dt);
-      // Lingering hazards/projectiles/meteors finish cleanly
       this.updatePendingMeteors(dt);
       this.updateHazards(dt);
       this.updateProjectiles(dt);
@@ -977,10 +1345,8 @@ export class GameEngine {
       return;
     }
 
-    // Active Wave simulation
     this.waveElapsed += dt;
 
-    // Mana regeneration during active waves
     const manaMult =
       this.biomeConfig.modifiers.manaRegenMult *
       (this.hasDecree('mana_well') ? 1.45 : 1.0);
@@ -992,25 +1358,25 @@ export class GameEngine {
       this.spawnQueue[0].spawnTime <= this.waveElapsed
     ) {
       const item = this.spawnQueue.shift()!;
-      this.spawnEnemy(item.enemyType, item.hpScale, item.speedScale, 0);
+      this.spawnEnemy(item.enemyType, item.hpScale, item.speedScale, 0, item.isElite);
     }
 
     // 2. Pending meteors
     this.updatePendingMeteors(dt);
 
-    // 3. Hazard zones (burn pools, frost zones)
+    // 3. Hazard zones
     this.updateHazards(dt);
 
-    // 4. Update towers (cooldowns, targeting, firing, Glacier Sanctum nova)
+    // 4. Update towers
     this.updateTowers(dt);
 
     // 5. Update projectiles
     this.updateProjectiles(dt);
 
-    // 6. Update knights (Barracks & Vanguard)
+    // 6. Update knights
     this.updateKnights(dt);
 
-    // 7. Update enemies (status DoTs, abilities, movement, gate leaks)
+    // 7. Update enemies
     this.updateEnemies(dt);
 
     // 8. Prune dead / leaked enemies
@@ -1036,7 +1402,6 @@ export class GameEngine {
   }
 
   private onWaveCleared(): void {
-    // Clear remaining projectiles and scorch timers
     this.projectiles = [];
     for (const t of this.towers) {
       t.scorchedTimer = 0;
@@ -1044,7 +1409,6 @@ export class GameEngine {
 
     let waveIncome = this.currentWaveReward;
 
-    // Sun Forge wave gold
     for (const t of this.towers) {
       if (t.type === 'sunforge') {
         const eff = this.getEffectiveTowerStats(t);
@@ -1052,7 +1416,6 @@ export class GameEngine {
       }
     }
 
-    // Golden Wellspring nodes (occupied OR adjacent to any tower)
     const blessedMult = this.hasDecree('blessed_ground') ? 1.5 : 1.0;
     for (const node of this.map.specialNodes) {
       if (node.type !== 'wellspring') continue;
@@ -1066,7 +1429,6 @@ export class GameEngine {
       }
     }
 
-    // Royal Mint interest on unspent gold before wave payout
     if (this.hasDecree('royal_mint')) {
       const interest = Math.min(75, Math.floor(this.gold * 0.1));
       if (interest > 0) {
@@ -1077,7 +1439,7 @@ export class GameEngine {
 
     this.gold += waveIncome;
     this.stats.totalGoldEarned += waveIncome;
-    this.score += this.wave * 60 + this.lives * 5;
+    this.score += Math.round((this.wave * 60 + this.lives * 5) * this.difficultyConfig.scoreMult);
 
     this.emit({
       type: 'wave_clear',
@@ -1087,11 +1449,10 @@ export class GameEngine {
       text: `+${waveIncome}g`,
     });
 
-    // Campaign Victory at Wave 30
     if (this.wave === CAMPAIGN_WAVES && !this.endlessMode) {
       this.campaignWon = true;
       this.phase = 'victory';
-      this.score += 1500 + this.lives * 50;
+      this.score += Math.round((1500 + this.lives * 50) * this.difficultyConfig.scoreMult);
       this.emit({
         type: 'victory',
         x: GRID_COLS / 2,
@@ -1101,7 +1462,6 @@ export class GameEngine {
       return;
     }
 
-    // Royal Decree Draft check
     if (shouldTriggerDecreeDraft(this.wave)) {
       const choices = this.rollDecreeChoices(3);
       if (choices.length > 0) {
@@ -1153,29 +1513,44 @@ export class GameEngine {
     hpScale = 1,
     speedScale = 1,
     startDist = 0,
+    isElite = false,
   ): EnemyInstance {
     const def = ENEMIES[type];
     const sample = samplePath(this.map, startDist);
     const laneOffset = def.isBoss ? 0 : this.rng.range(-0.16, 0.16);
     const nx = -Math.sin(sample.angle) * laneOffset;
     const ny = Math.cos(sample.angle) * laneOffset;
-    const hp = Math.round(def.hp * hpScale);
+
+    const eliteChampion = isElite && !def.isBoss;
+    const baseHp = def.hp * hpScale * this.difficultyConfig.enemyHpMult;
+    const hp = Math.round(eliteChampion ? baseHp * 1.75 : baseHp);
+    const armor = eliteChampion ? Math.min(0.75, def.armor + 0.1) : def.armor;
+    const magicResist = eliteChampion ? Math.min(0.75, def.magicResist + 0.1) : def.magicResist;
+    const goldReward = eliteChampion ? Math.round(def.goldReward * 2) : def.goldReward;
+    const scoreValue = eliteChampion ? Math.round(def.scoreValue * 2) : def.scoreValue;
+    const livesCost = eliteChampion ? Math.max(2, def.livesCost) : def.livesCost;
+    const radius = eliteChampion ? def.radius * 1.12 : def.radius;
 
     const enemy: EnemyInstance = {
       id: this.allocId('enm'),
       type,
       hp,
       maxHp: hp,
-      baseSpeed: def.speed * speedScale * this.biomeConfig.modifiers.enemySpeedMult,
-      armor: def.armor,
-      magicResist: def.magicResist,
+      baseSpeed:
+        def.speed *
+        speedScale *
+        this.biomeConfig.modifiers.enemySpeedMult *
+        this.difficultyConfig.enemySpeedMult,
+      armor,
+      magicResist,
       evasion: def.evasion,
-      goldReward: def.goldReward,
-      scoreValue: def.scoreValue,
-      livesCost: def.livesCost,
+      goldReward,
+      scoreValue,
+      livesCost,
       isFlying: def.isFlying,
       isBoss: def.isBoss,
-      radius: def.radius,
+      isElite: eliteChampion,
+      radius,
       dist: startDist,
       x: sample.x + nx,
       y: sample.y + ny,
@@ -1186,15 +1561,21 @@ export class GameEngine {
       freezeTimer: 0,
       markTimer: 0,
       markBonus: 0,
+      markSpread: false,
       poisonTimer: 0,
       poisonDps: 0,
       poisonStacks: 0,
+      burnTimer: 0,
+      burnDps: 0,
       frostbiteTimer: 0,
       frostbiteDps: 0,
       rimeAmpTimer: 0,
       rimeAmpBonus: 0,
+      frostguardTimer: 0,
       armorShred: 0,
       armorShredTimer: 0,
+      armorBuffAmount: 0,
+      armorBuffTimer: 0,
       mrStrip: 0,
       mrStripTimer: 0,
       stunTimer: 0,
@@ -1216,7 +1597,6 @@ export class GameEngine {
     const dotMult = this.hasDecree('alchemists_ledger') ? 1.45 : 1.0;
     const eternalFrostbite = this.hasDecree('frostbite');
 
-    // Iterate over a snapshot so split/summon spawns during loop don't break iteration
     const currentEnemies = this.enemies.slice();
 
     for (const enemy of currentEnemies) {
@@ -1232,15 +1612,25 @@ export class GameEngine {
       }
       if (enemy.markTimer > 0) {
         enemy.markTimer = Math.max(0, enemy.markTimer - dt);
-        if (enemy.markTimer <= 0) enemy.markBonus = 0;
+        if (enemy.markTimer <= 0) {
+          enemy.markBonus = 0;
+          enemy.markSpread = false;
+        }
       }
       if (enemy.rimeAmpTimer > 0) {
         enemy.rimeAmpTimer = Math.max(0, enemy.rimeAmpTimer - dt);
         if (enemy.rimeAmpTimer <= 0) enemy.rimeAmpBonus = 0;
       }
+      if (enemy.frostguardTimer > 0) {
+        enemy.frostguardTimer = Math.max(0, enemy.frostguardTimer - dt);
+      }
       if (enemy.armorShredTimer > 0) {
         enemy.armorShredTimer = Math.max(0, enemy.armorShredTimer - dt);
         if (enemy.armorShredTimer <= 0) enemy.armorShred = 0;
+      }
+      if (enemy.armorBuffTimer > 0) {
+        enemy.armorBuffTimer = Math.max(0, enemy.armorBuffTimer - dt);
+        if (enemy.armorBuffTimer <= 0) enemy.armorBuffAmount = 0;
       }
       if (enemy.mrStripTimer > 0) {
         enemy.mrStripTimer = Math.max(0, enemy.mrStripTimer - dt);
@@ -1251,7 +1641,7 @@ export class GameEngine {
         if (enemy.speedBuffTimer <= 0) enemy.speedBuffFactor = 0;
       }
 
-      // Poison DoT (true damage so Longbow Rangers excel against high-HP tanks & bosses)
+      // Poison DoT (true damage)
       if (enemy.poisonTimer > 0) {
         enemy.poisonTimer = Math.max(0, enemy.poisonTimer - dt);
         this.applyDamage(enemy, enemy.poisonDps * dotMult * dt, 'true', { isDot: true });
@@ -1262,7 +1652,20 @@ export class GameEngine {
         if (enemy.dead) continue;
       }
 
-      // Frostbite DoT (from Rime Conduit or Eternal Frostbite decree)
+      // Burn DoT (Venomfire Watchtower ignite / Solar Inquisition burn)
+      if (enemy.burnTimer > 0) {
+        enemy.burnTimer = Math.max(0, enemy.burnTimer - dt);
+        this.applyDamage(enemy, enemy.burnDps * dotMult * dt, 'magic', {
+          isBurn: true,
+          isDot: true,
+        });
+        if (enemy.burnTimer <= 0) {
+          enemy.burnDps = 0;
+        }
+        if (enemy.dead) continue;
+      }
+
+      // Frostbite DoT
       let fbDps = 0;
       if (enemy.frostbiteTimer > 0) {
         enemy.frostbiteTimer = Math.max(0, enemy.frostbiteTimer - dt);
@@ -1277,7 +1680,7 @@ export class GameEngine {
         if (enemy.dead) continue;
       }
 
-      // Special enemy & boss abilities (paused while frozen or stunned)
+      // Special enemy & boss abilities
       const def = ENEMIES[enemy.type];
       if (def.abilityCooldown > 0 && enemy.freezeTimer <= 0 && enemy.stunTimer <= 0) {
         enemy.abilityTimer -= dt;
@@ -1299,25 +1702,25 @@ export class GameEngine {
         }
       }
 
-      // If blocked by a knight, fight in melee instead of walking
       if (engagedKnight) {
         if (enemy.freezeTimer <= 0 && enemy.stunTimer <= 0 && def.meleeDamage > 0) {
           enemy.meleeCooldown -= dt;
           if (enemy.meleeCooldown <= 0) {
             enemy.meleeCooldown = 1 / Math.max(0.2, def.meleeAttackRate);
-            this.enemyStrikeKnight(enemy, engagedKnight, def.meleeDamage);
+            const dmg = enemy.isElite ? def.meleeDamage * 1.25 : def.meleeDamage;
+            this.enemyStrikeKnight(enemy, engagedKnight, dmg);
           }
         }
         continue;
       }
 
-      // Movement along smooth road polyline
       if (enemy.freezeTimer > 0 || enemy.stunTimer > 0) {
         continue;
       }
 
+      const maxSlow = enemy.isBoss ? 0.32 : 0.75;
       const speedMult =
-        (1 - Math.min(0.75, enemy.slowFactor)) * (1 + enemy.speedBuffFactor);
+        (1 - Math.min(maxSlow, enemy.slowFactor)) * (1 + enemy.speedBuffFactor);
       const speed = Math.max(0.12, enemy.baseSpeed * speedMult);
       enemy.dist += speed * dt;
 
@@ -1366,7 +1769,7 @@ export class GameEngine {
 
       if (injured.length > 0) {
         for (const ally of injured) {
-          const heal = Math.min(ally.isBoss ? 160 : ally.maxHp * 0.2, ally.maxHp - ally.hp);
+          const heal = Math.min(ally.isBoss ? 190 : ally.maxHp * 0.22, ally.maxHp - ally.hp);
           if (heal > 0) {
             ally.hp += heal;
             this.emit({ type: 'heal', x: ally.x, y: ally.y, value: Math.round(heal) });
@@ -1377,19 +1780,21 @@ export class GameEngine {
     }
 
     if (enemy.type === 'boss_gruk') {
-      // Warcry: boost nearby allies' speed by +35% for 3s
+      // Stronger Warcry: +42% speed & +15% armor buff for 3.5s
       for (const ally of this.enemies) {
         if (ally.dead || ally.reachedGate) continue;
-        if (Math.hypot(ally.x - enemy.x, ally.y - enemy.y) <= 3.3) {
-          ally.speedBuffFactor = Math.max(ally.speedBuffFactor, 0.35);
-          ally.speedBuffTimer = Math.max(ally.speedBuffTimer, 3.0);
+        if (Math.hypot(ally.x - enemy.x, ally.y - enemy.y) <= 3.5) {
+          ally.speedBuffFactor = Math.max(ally.speedBuffFactor, 0.42);
+          ally.speedBuffTimer = Math.max(ally.speedBuffTimer, 3.5);
+          ally.armorBuffAmount = Math.max(ally.armorBuffAmount, 0.15);
+          ally.armorBuffTimer = Math.max(ally.armorBuffTimer, 3.5);
         }
       }
       this.emit({
         type: 'boss_roar',
         x: enemy.x,
         y: enemy.y,
-        radius: 3.3,
+        radius: 3.5,
         text: 'WARCRY!',
         enemyType: enemy.type,
       });
@@ -1397,18 +1802,19 @@ export class GameEngine {
     }
 
     if (enemy.type === 'boss_malakor') {
-      // Summon 3 Skeleton minions along the road near Malakor
-      const hpScale = Math.max(1, enemy.maxHp / ENEMIES.boss_malakor.hp);
+      // Summon 3 tougher armored Skeleton minions faster
+      const hpScale = Math.max(1.45, (enemy.maxHp / (ENEMIES.boss_malakor.hp * this.difficultyConfig.enemyHpMult)) * 1.45);
       const offsets = [-0.5, 0.1, 0.6];
       for (const off of offsets) {
         const d = Math.max(0.2, Math.min(this.map.totalPathLength - 1, enemy.dist + off));
-        this.spawnEnemy('skeleton', hpScale, 1.0, d);
+        const skel = this.spawnEnemy('skeleton', hpScale, 1.05, d);
+        skel.armor = Math.max(skel.armor, 0.25);
       }
       this.emit({
         type: 'boss_roar',
         x: enemy.x,
         y: enemy.y,
-        radius: 2.5,
+        radius: 2.6,
         text: 'ARISE!',
         enemyType: enemy.type,
       });
@@ -1416,19 +1822,19 @@ export class GameEngine {
     }
 
     if (enemy.type === 'boss_ignis') {
-      // Fire breath: scorch nearest active tower within 3.8 tiles for 3.0s
-      let targetTower: TowerInstance | null = null;
-      let bestDist = Infinity;
-      for (const t of this.towers) {
-        if (t.scorchedTimer > 0) continue;
-        const d = Math.hypot(t.col + 0.5 - enemy.x, t.row + 0.5 - enemy.y);
-        if (d <= 3.8 && d < bestDist) {
-          bestDist = d;
-          targetTower = t;
-        }
-      }
-      if (targetTower) {
-        targetTower.scorchedTimer = 3.0;
+      // Fire breath: scorch up to 2 nearest active towers within 4.0 tiles for 3.6s
+      const candidates = this.towers
+        .filter((t) => t.scorchedTimer <= 0)
+        .map((t) => ({
+          tower: t,
+          dist: Math.hypot(t.col + 0.5 - enemy.x, t.row + 0.5 - enemy.y),
+        }))
+        .filter((item) => item.dist <= 4.0)
+        .sort((a, b) => a.dist - b.dist)
+        .slice(0, 2);
+
+      for (const { tower: targetTower } of candidates) {
+        targetTower.scorchedTimer = 3.6;
         this.emit({
           type: 'scorch',
           x: enemy.x,
@@ -1450,7 +1856,7 @@ export class GameEngine {
         type: 'boss_roar',
         x: enemy.x,
         y: enemy.y,
-        radius: 3.2,
+        radius: 3.4,
         text: 'INFERNO!',
         enemyType: enemy.type,
       });
@@ -1469,7 +1875,7 @@ export class GameEngine {
   ): number {
     if (enemy.dead || enemy.reachedGate || rawAmount <= 0) return 0;
 
-    // Physical evasion check (e.g. Wraith 50% physical evasion; frozen/stunned cannot dodge!)
+    // Physical evasion check
     if (
       damageType === 'physical' &&
       !opts.isSpell &&
@@ -1498,7 +1904,8 @@ export class GameEngine {
     // Armor & Magic Resist mitigation
     if (damageType === 'physical') {
       const armorBonus = 1 + this.biomeConfig.modifiers.armorEffectivenessBonus;
-      const baseArmor = Math.max(0, enemy.armor - enemy.armorShred) * armorBonus;
+      const baseArmor =
+        Math.max(0, enemy.armor + enemy.armorBuffAmount - enemy.armorShred) * armorBonus;
       const effArmor = Math.max(0, Math.min(0.85, baseArmor * (1 - (opts.armorPierce ?? 0))));
       amount *= 1 - effArmor;
     } else if (damageType === 'magic') {
@@ -1506,16 +1913,23 @@ export class GameEngine {
       amount *= 1 - effMR;
     }
 
-    // Synergy 1: Arcane Mark (+20%..+40% from all sources)
+    // Synergy 1: Arcane Mark (+20%..+55% from all sources)
     if (enemy.markTimer > 0 && enemy.markBonus > 0) {
       amount *= 1 + enemy.markBonus;
     }
 
-    // Synergy 2: Shatter (+50% physical dmg vs Frozen, +85% with Shatterglass Arrows)
+    // Symbiosis: Frostguard Wall (+20% extra damage from all towers while engaged by Frostguard knights)
+    if (enemy.frostguardTimer > 0 && opts.sourceTowerId) {
+      amount *= 1.2;
+    }
+
+    // Synergy 2: Shatter (+50% physical vs Frozen; +75% Shatterburst; +35% more with Shatterglass Arrows)
     let isShatter = false;
     if (damageType === 'physical' && !opts.isDot && enemy.freezeTimer > 0) {
       isShatter = true;
-      amount *= this.hasDecree('shatterglass_arrows') ? 1.85 : 1.5;
+      const baseShatter = opts.hasShatterburst ? 1.75 : 1.5;
+      const decreeBonus = this.hasDecree('shatterglass_arrows') ? 0.35 : 0;
+      amount *= baseShatter + decreeBonus;
       this.stats.shattersTriggered++;
       this.emit({ type: 'shatter', x: enemy.x, y: enemy.y, value: Math.round(amount) });
     } else if (
@@ -1526,16 +1940,26 @@ export class GameEngine {
       amount *= 1.25;
     }
 
-    // Synergy 3: Superconduct (+35% lightning dmg vs Chilled/Frozen, +70% with Chain Reaction)
+    // Synergy 3: Superconduct & Stormfrost Conduit (+45% Cryo-Lightning on Chilled/Frozen)
     let isSuperconduct = false;
-    if (opts.isLightning && (enemy.slowTimer > 0 || enemy.freezeTimer > 0)) {
-      isSuperconduct = true;
-      amount *= this.hasDecree('chain_reaction') ? 1.7 : 1.35;
-      this.stats.superconductsTriggered++;
-      this.emit({ type: 'superconduct', x: enemy.x, y: enemy.y, value: Math.round(amount) });
+    const isChilledOrFrozen = enemy.slowTimer > 0 || enemy.freezeTimer > 0;
+    if (isChilledOrFrozen && (opts.isLightning || opts.hasStormfrost)) {
+      if (opts.isLightning) {
+        isSuperconduct = true;
+        const baseSuper = this.hasDecree('chain_reaction') ? 1.7 : 1.35;
+        const stormBonus = opts.hasStormfrost ? 0.45 : 0;
+        amount *= baseSuper + stormBonus;
+        this.stats.superconductsTriggered++;
+        this.emit({ type: 'superconduct', x: enemy.x, y: enemy.y, value: Math.round(amount) });
+      } else if (opts.hasStormfrost) {
+        amount *= 1.45;
+      }
+      if (opts.hasStormfrost) {
+        this.emitSymbiosisTrigger('stormfrost', enemy.x, enemy.y, undefined, undefined, 'STORMFROST!');
+      }
     }
 
-    // Synergy 4: Rime Conduit (+25% magic/burn damage on chilled foes)
+    // Synergy 4: Rime Conduit (+26%..+40% magic/burn damage on chilled foes)
     if ((damageType === 'magic' || opts.isBurn) && enemy.rimeAmpTimer > 0) {
       amount *= 1 + enemy.rimeAmpBonus;
     }
@@ -1543,9 +1967,33 @@ export class GameEngine {
     // Dragonbane Charter (+35% vs Bosses, Elites, Flying)
     if (
       this.hasDecree('dragonbane') &&
-      (enemy.isBoss || ENEMIES[enemy.type].isElite || enemy.isFlying)
+      (enemy.isBoss || enemy.isElite || ENEMIES[enemy.type].isElite || enemy.isFlying)
     ) {
       amount *= 1.35;
+    }
+
+    // Symbiosis: Solar Marksmen — Watchtower Crits forge +2 bonus gold (0.75s forge cadence per tower)
+    if (
+      isCrit &&
+      !opts.isTwin &&
+      opts.sourceTowerId &&
+      this.hasTowerSymbiosis(opts.sourceTowerId, 'solar_marksmen')
+    ) {
+      const src = this.getTowerById(opts.sourceTowerId);
+      if (src && src.type === 'watchtower' && this.totalTime >= (src.solarGoldReadyAt ?? -1)) {
+        src.solarGoldReadyAt = this.totalTime + 0.75;
+        this.gold += 2;
+        this.stats.totalGoldEarned += 2;
+        this.emitSymbiosisTrigger(
+          'solar_marksmen',
+          src.col + 0.5,
+          src.row + 0.5,
+          enemy.x,
+          enemy.y,
+          '+2g CRIT',
+        );
+        this.addFloatingText(enemy.x, enemy.y - 0.35, '+2g', '#fde047', 0.85, 0.65);
+      }
     }
 
     const dealt = Math.min(enemy.hp, amount);
@@ -1578,7 +2026,6 @@ export class GameEngine {
     enemy.dead = true;
     enemy.hp = 0;
 
-    // Release engaged knight
     if (enemy.engagedKnightId) {
       const k = this.knights.find((kn) => kn.id === enemy.engagedKnightId);
       if (k && k.engagedEnemyId === enemy.id) {
@@ -1588,21 +2035,64 @@ export class GameEngine {
     }
 
     this.stats.totalKills++;
-    this.score += enemy.scoreValue;
+    this.score += Math.round(enemy.scoreValue * this.difficultyConfig.scoreMult);
 
     if (killerTowerId) {
       const killer = this.getTowerById(killerTowerId);
       if (killer) killer.kills++;
     }
 
-    // Gold calculation (Royal Treasury aura + Golden Touch + Bloodstone Tithe)
-    let goldMult = 1.0;
+    // Symbiosis: Astral Prism — dying while Marked spreads Arcane Mark to 1 nearby foe!
+    if (enemy.markTimer > 0 && enemy.markSpread) {
+      let bestTarget: EnemyInstance | null = null;
+      let bestScore = Infinity;
+      for (const other of this.enemies) {
+        if (other.dead || other.reachedGate || other.id === enemy.id) continue;
+        const d = Math.hypot(other.x - enemy.x, other.y - enemy.y);
+        if (d <= 2.6) {
+          // Prefer unmarked enemies, then closest
+          const score = d + (other.markTimer > 0 ? 5 : 0);
+          if (score < bestScore) {
+            bestScore = score;
+            bestTarget = other;
+          }
+        }
+      }
+      if (bestTarget) {
+        bestTarget.markTimer = Math.max(bestTarget.markTimer, 3.8);
+        bestTarget.markBonus = Math.max(bestTarget.markBonus, enemy.markBonus);
+        bestTarget.markSpread = true;
+        this.emitSymbiosisTrigger(
+          'astral_prism',
+          enemy.x,
+          enemy.y,
+          bestTarget.x,
+          bestTarget.y,
+          'PRISM SPREAD',
+        );
+      }
+    }
+
+    // Symbiosis: Solar Inquisition — nearby Barracks knights heal 8% Max HP on enemy death!
+    for (const k of this.knights) {
+      if (!k.alive || !k.solarInquisition) continue;
+      if (Math.hypot(k.x - enemy.x, k.y - enemy.y) <= 2.5) {
+        const heal = k.maxHp * 0.08;
+        if (k.hp < k.maxHp) {
+          k.hp = Math.min(k.maxHp, k.hp + heal);
+          this.emitSymbiosisTrigger('solar_inquisition', enemy.x, enemy.y, k.x, k.y, '+8% HEAL');
+        }
+      }
+    }
+
+    // Gold calculation (Royal Treasury / Imperial Mint + Golden Touch + Difficulty + Bloodstone Tithe)
+    let goldMult = this.difficultyConfig.goldRewardMult;
     if (this.hasDecree('golden_touch')) {
       goldMult += 0.18;
     }
     let treasuryBonus = 0;
     for (const t of this.towers) {
-      if (t.type === 'sunforge' && t.level === 3 && t.branch === 'B') {
+      if (t.type === 'sunforge' && t.level >= 4 && t.branch === 'B') {
         const eff = this.getEffectiveTowerStats(t);
         if (Math.hypot(t.col + 0.5 - enemy.x, t.row + 0.5 - enemy.y) <= eff.range) {
           treasuryBonus = Math.max(treasuryBonus, eff.killGoldBonus);
@@ -1614,7 +2104,7 @@ export class GameEngine {
     let reward = Math.max(1, Math.round(enemy.goldReward * goldMult));
     if (
       this.hasDecree('bloodstone_tithe') &&
-      (enemy.isBoss || ENEMIES[enemy.type].isElite)
+      (enemy.isBoss || enemy.isElite || ENEMIES[enemy.type].isElite)
     ) {
       reward += 2;
     }
@@ -1622,7 +2112,6 @@ export class GameEngine {
     this.gold += reward;
     this.stats.totalGoldEarned += reward;
 
-    // Kill mana
     const killMana = BASE_KILL_MANA + (this.hasDecree('mana_well') ? 1.0 : 0);
     this.mana = Math.min(this.maxMana, this.mana + killMana);
 
@@ -1633,19 +2122,32 @@ export class GameEngine {
       value: reward,
       enemyType: enemy.type,
     });
-    if (reward >= 10 || enemy.isBoss) {
-      this.addFloatingText(enemy.x, enemy.y - 0.2, `+${reward}g`, '#ffd54f', enemy.isBoss ? 1.3 : 0.9, 0.75);
+    if (reward >= 10 || enemy.isBoss || enemy.isElite) {
+      this.addFloatingText(
+        enemy.x,
+        enemy.y - 0.2,
+        `+${reward}g`,
+        enemy.isElite ? '#ffecb3' : '#ffd54f',
+        enemy.isBoss ? 1.3 : 0.92,
+        0.75,
+      );
     }
 
-    // Death triggers: Plague Slime splits into 3 Mini-Slimes; Siege Ram deploys 4 Goblins
+    // Death triggers: Plague Slime -> 3 Mini-Slimes; Siege Ram -> 4 Goblins
     if (enemy.type === 'slime') {
-      const hpScale = Math.max(0.85, enemy.maxHp / ENEMIES.slime.hp);
+      const hpScale = Math.max(
+        0.85,
+        enemy.maxHp / (ENEMIES.slime.hp * this.difficultyConfig.enemyHpMult * (enemy.isElite ? 1.75 : 1)),
+      );
       for (const off of [-0.35, 0, 0.35]) {
         const d = Math.max(0.1, Math.min(this.map.totalPathLength - 0.5, enemy.dist + off));
         this.spawnEnemy('minislime', hpScale, 1.0, d);
       }
     } else if (enemy.type === 'ram') {
-      const hpScale = Math.max(1.0, enemy.maxHp / ENEMIES.ram.hp);
+      const hpScale = Math.max(
+        1.0,
+        enemy.maxHp / (ENEMIES.ram.hp * this.difficultyConfig.enemyHpMult * (enemy.isElite ? 1.75 : 1)),
+      );
       for (const off of [-0.45, -0.15, 0.15, 0.45]) {
         const d = Math.max(0.1, Math.min(this.map.totalPathLength - 0.5, enemy.dist + off));
         this.spawnEnemy('goblin', hpScale, 1.05, d);
@@ -1666,7 +2168,7 @@ export class GameEngine {
 
       const stats = this.getEffectiveTowerStats(tower);
 
-      // Periodic Glacier Sanctum Deep-Freeze Nova (Frost Lv3A)
+      // Periodic Glacier Sanctum / Absolute Zero Monolith Deep-Freeze Nova (Frost Lv4A / Lv5A)
       if (stats.freezeDuration > 0 && stats.freezeCooldown > 0) {
         tower.specialCooldown = Math.max(0, tower.specialCooldown - dt);
         if (tower.specialCooldown <= 0) {
@@ -1678,13 +2180,30 @@ export class GameEngine {
           if (targets.length > 0) {
             tower.specialCooldown = stats.freezeCooldown;
             for (const target of targets) {
-              target.freezeTimer = Math.max(target.freezeTimer, stats.freezeDuration);
+              const fDur = target.isBoss ? stats.freezeDuration * 0.45 : stats.freezeDuration;
+              target.freezeTimer = Math.max(target.freezeTimer, fDur);
               target.slowFactor = Math.max(target.slowFactor, stats.slowFactor);
-              target.slowTimer = Math.max(target.slowTimer, stats.slowDuration + stats.freezeDuration);
+              target.slowTimer = Math.max(target.slowTimer, stats.slowDuration + fDur);
               this.applyDamage(target, stats.damage * 0.75, 'magic', {
                 sourceTowerId: tower.id,
               });
               this.emit({ type: 'freeze', x: target.x, y: target.y, enemyType: target.type });
+            }
+            if (stats.frostZoneDuration > 0) {
+              const first = targets[0];
+              this.hazards.push({
+                id: this.allocId('hzd'),
+                kind: 'frost_zone',
+                x: first.x,
+                y: first.y,
+                radius: 1.6,
+                dps: 0,
+                remaining: stats.frostZoneDuration,
+                duration: stats.frostZoneDuration,
+                sourceTowerId: tower.id,
+                slowFactor: stats.slowFactor,
+              });
+              if (this.hazards.length > 26) this.hazards.shift();
             }
             this.emit({
               type: 'nova',
@@ -1713,13 +2232,23 @@ export class GameEngine {
 
       this.fireTower(tower, stats, target, false);
 
+      // Lv5 Mythic Multi-Shot (Sylvan Grandmasters twin arrows / Solstice Citadel twin sunbeams)
+      if (stats.multiShot > 0) {
+        const excludeIds = new Set<string>([target.id]);
+        for (let m = 0; m < stats.multiShot; m++) {
+          const extraTarget = this.selectTarget(tower, stats.range, excludeIds) ?? target;
+          excludeIds.add(extraTarget.id);
+          this.fireTower(tower, stats, extraTarget, false);
+        }
+      }
+
       // Twin Bolts decree: 35% chance for Watchtowers & Arcane Spires to fire a bonus 75% shot
       if (
         this.hasDecree('twin_bolts') &&
         (tower.type === 'watchtower' || tower.type === 'arcane') &&
         this.rng.chance(0.35)
       ) {
-        const alt = this.selectTarget(tower, stats.range, target.id) ?? target;
+        const alt = this.selectTarget(tower, stats.range, new Set([target.id])) ?? target;
         this.fireTower(tower, stats, alt, true);
       }
     }
@@ -1728,7 +2257,7 @@ export class GameEngine {
   private selectTarget(
     tower: TowerInstance,
     range: number,
-    excludeEnemyId?: string,
+    excludeEnemyIds?: Set<string> | string,
   ): EnemyInstance | null {
     const cx = tower.col + 0.5;
     const cy = tower.row + 0.5;
@@ -1736,7 +2265,10 @@ export class GameEngine {
     let bestScore = -Infinity;
 
     for (const e of this.enemies) {
-      if (e.dead || e.reachedGate || e.id === excludeEnemyId) continue;
+      if (e.dead || e.reachedGate) continue;
+      if (typeof excludeEnemyIds === 'string' && e.id === excludeEnemyIds) continue;
+      if (excludeEnemyIds instanceof Set && excludeEnemyIds.has(e.id)) continue;
+
       const dist = Math.hypot(e.x - cx, e.y - cy);
       if (dist > range + e.radius * 0.5) continue;
 
@@ -1746,7 +2278,7 @@ export class GameEngine {
           score = e.dist;
           break;
         case 'strong':
-          score = e.hp + (e.isBoss ? 100000 : 0);
+          score = e.hp + (e.isBoss ? 100000 : 0) + (e.isElite ? 15000 : 0);
           break;
         case 'close':
           score = -dist;
@@ -1775,9 +2307,19 @@ export class GameEngine {
     const cy = tower.row + 0.5;
     const dmgScale = isTwinBolt ? 0.75 : 1.0;
 
-    // Instant Chain Lightning for Stormcaller (or Arcane Spire with Chain Reaction)
+    const hasStormfrost =
+      tower.type === 'arcane' && this.hasTowerSymbiosis(tower.id, 'stormfrost');
+    const hasShatterburst =
+      tower.type === 'bombard' && this.hasTowerSymbiosis(tower.id, 'shatterburst');
+    const hasVenomfire =
+      (tower.type === 'watchtower' || tower.type === 'bombard') &&
+      this.hasTowerSymbiosis(tower.id, 'venomfire');
+    const hasAstralPrism =
+      tower.type === 'arcane' && this.hasTowerSymbiosis(tower.id, 'astral_prism');
+
+    // Instant Chain Lightning for Stormcaller / Tempest Archon (or Arcane Spire with Chain Reaction)
     if (stats.chainTargets > 0) {
-      this.fireChainLightning(tower, stats, target, dmgScale);
+      this.fireChainLightning(tower, stats, target, dmgScale, hasStormfrost, hasAstralPrism);
       return;
     }
 
@@ -1787,20 +2329,20 @@ export class GameEngine {
 
     if (tower.type === 'watchtower') {
       kind =
-        tower.level === 3 && tower.branch === 'A'
+        tower.level >= 4 && tower.branch === 'A'
           ? 'poison_arrow'
-          : tower.level === 3 && tower.branch === 'B'
+          : tower.level >= 4 && tower.branch === 'B'
             ? 'bolt'
             : 'arrow';
       speed = kind === 'bolt' ? 16 : 14;
     } else if (tower.type === 'arcane') {
-      kind = tower.level === 3 && tower.branch === 'B' ? 'hex_bolt' : 'arcane_orb';
+      kind = tower.level >= 4 && tower.branch === 'B' ? 'hex_bolt' : 'arcane_orb';
       speed = 11.5;
     } else if (tower.type === 'bombard') {
       kind =
-        tower.level === 3 && tower.branch === 'A'
+        tower.level >= 4 && tower.branch === 'A'
           ? 'fire_shell'
-          : tower.level === 3 && tower.branch === 'B'
+          : tower.level >= 4 && tower.branch === 'B'
             ? 'thunder_shell'
             : 'shell';
       speed = 6.2;
@@ -1812,6 +2354,10 @@ export class GameEngine {
       kind = 'sunbeam';
       speed = 15.5;
     }
+
+    const igniteBurnDps =
+      tower.type === 'watchtower' && hasVenomfire ? Math.max(10, stats.damage * 0.35) : 0;
+    const igniteBurnDuration = tower.type === 'watchtower' && hasVenomfire ? 3.0 : 0;
 
     this.projectiles.push({
       id: this.allocId('prj'),
@@ -1833,13 +2379,18 @@ export class GameEngine {
       critChance: stats.critChance,
       critMult: stats.critMult,
       armorPierce: stats.armorPierce,
+      pierceCount: stats.pierceCount,
       slowFactor: stats.slowFactor,
       slowDuration: stats.slowDuration,
+      frostZoneDuration: stats.frostZoneDuration,
       markDuration: stats.markDuration,
       markBonus: stats.markBonus,
+      markSpread: hasAstralPrism,
       poisonDps: stats.poisonDps,
       poisonPctHp: stats.poisonPctHp,
       poisonDuration: stats.poisonDuration,
+      igniteBurnDps,
+      igniteBurnDuration,
       burnDps: stats.burnDps,
       burnDuration: stats.burnDuration,
       burnRadius: stats.burnRadius,
@@ -1852,6 +2403,9 @@ export class GameEngine {
       rimeAmpBonus: stats.rimeAmpBonus,
       frostbiteDps: stats.frostbiteDps,
       isTwinBolt,
+      hasStormfrost,
+      hasShatterburst,
+      hasVenomfire,
     });
   }
 
@@ -1860,6 +2414,8 @@ export class GameEngine {
     stats: EffectiveTowerStats,
     firstTarget: EnemyInstance,
     dmgScale: number,
+    hasStormfrost: boolean,
+    hasAstralPrism: boolean,
   ): void {
     const hitIds = new Set<string>();
     const chainPoints: Vec2[] = [{ x: tower.col + 0.5, y: tower.row + 0.5 }];
@@ -1871,20 +2427,29 @@ export class GameEngine {
       hitIds.add(cur.id);
       chainPoints.push({ x: cur.x, y: cur.y });
 
-      const jumpMult = jumpIdx === 0 ? 1.0 : Math.max(0.6, 1 - jumpIdx * 0.08);
+      const jumpMult = jumpIdx === 0 ? 1.0 : Math.max(0.6, 1 - jumpIdx * 0.07);
       if (stats.markDuration > 0) {
         cur.markTimer = Math.max(cur.markTimer, stats.markDuration);
         cur.markBonus = Math.max(cur.markBonus, stats.markBonus);
+        if (hasAstralPrism) cur.markSpread = true;
+      }
+      if (stats.magicResistStrip > 0) {
+        cur.mrStrip = Math.max(cur.mrStrip, stats.magicResistStrip);
+        cur.mrStripTimer = Math.max(cur.mrStripTimer, 4.0);
+      }
+      if (stats.stunDuration > 0) {
+        const dur = cur.isBoss ? stats.stunDuration * 0.35 : stats.stunDuration;
+        cur.stunTimer = Math.max(cur.stunTimer, dur);
       }
 
       this.applyDamage(cur, stats.damage * dmgScale * jumpMult, 'magic', {
         critChance: stats.critChance,
         critMult: stats.critMult,
         isLightning: true,
+        hasStormfrost,
         sourceTowerId: tower.id,
       });
 
-      // Find next nearest unhit enemy within chainRange
       let nextEnemy: EnemyInstance | null = null;
       let bestDist = Infinity;
       for (const cand of this.enemies) {
@@ -1906,7 +2471,7 @@ export class GameEngine {
       targetX: firstTarget.x,
       targetY: firstTarget.y,
       chainPoints,
-      color: '#b388ff',
+      color: hasStormfrost ? '#38bdf8' : '#b388ff',
     });
   }
 
@@ -1914,7 +2479,6 @@ export class GameEngine {
     const alive: Projectile[] = [];
 
     for (const p of this.projectiles) {
-      // Homing for non-lobbed projectiles while target is alive
       if (p.arcHeight === 0 && p.targetEnemyId) {
         const target = this.enemies.find(
           (e) => e.id === p.targetEnemyId && !e.dead && !e.reachedGate,
@@ -1945,15 +2509,19 @@ export class GameEngine {
     const iy = p.targetY;
     const isArrow =
       p.kind === 'arrow' || p.kind === 'poison_arrow' || p.kind === 'bolt';
+    const isBombardShell =
+      p.kind === 'shell' || p.kind === 'fire_shell' || p.kind === 'thunder_shell';
 
     const applyEffectsTo = (target: EnemyInstance, dmgMult: number) => {
       if (target.dead || target.reachedGate) return;
 
-      // Apply Arcane Mark BEFORE damage? Applying after primary hit or refreshing works nicely;
-      // refreshing before secondary sources and keeping mark active for follow-up hits:
+      const wasFrozen = target.freezeTimer > 0;
+      const wasChilledOrFrozen = target.slowTimer > 0 || wasFrozen;
+
       if (p.markDuration > 0) {
         target.markTimer = Math.max(target.markTimer, p.markDuration);
         target.markBonus = Math.max(target.markBonus, p.markBonus);
+        if (p.markSpread) target.markSpread = true;
       }
 
       if (p.magicResistStrip > 0) {
@@ -1989,9 +2557,16 @@ export class GameEngine {
       if (p.poisonDuration > 0 && (p.poisonDps > 0 || p.poisonPctHp > 0)) {
         const stacks = Math.min(3, target.poisonStacks + 1);
         target.poisonStacks = stacks;
-        const pctDps = Math.min(target.isBoss ? 55 : 45, target.maxHp * p.poisonPctHp);
+        const pctCap = p.poisonPctHp >= 0.02 ? (target.isBoss ? 115 : 85) : (target.isBoss ? 60 : 48);
+        const pctDps = Math.min(pctCap, target.maxHp * p.poisonPctHp);
         target.poisonDps = (p.poisonDps + pctDps) * (1 + (stacks - 1) * 0.45);
         target.poisonTimer = Math.max(target.poisonTimer, p.poisonDuration);
+      }
+
+      // Symbiosis: Venomfire Watchtower ignites targets (3s burn)
+      if (p.igniteBurnDuration > 0 && p.igniteBurnDps > 0) {
+        target.burnDps = Math.max(target.burnDps, p.igniteBurnDps);
+        target.burnTimer = Math.max(target.burnTimer, p.igniteBurnDuration);
       }
 
       if (p.warpChance > 0 && this.rng.chance(p.warpChance)) {
@@ -2001,7 +2576,6 @@ export class GameEngine {
         target.x = s.x - Math.sin(s.angle) * target.laneOffset;
         target.y = s.y + Math.cos(s.angle) * target.laneOffset;
         target.angle = s.angle;
-        // Release melee engagement if warped away
         if (target.engagedKnightId) {
           const k = this.knights.find((kn) => kn.id === target.engagedKnightId);
           if (k) k.engagedEnemyId = null;
@@ -2015,8 +2589,39 @@ export class GameEngine {
         critChance: p.critChance,
         critMult: p.critMult,
         isArrow,
+        hasStormfrost: p.hasStormfrost,
+        hasShatterburst: p.hasShatterburst,
+        isTwin: p.isTwinBolt,
         sourceTowerId: p.sourceTowerId,
       });
+
+      // Symbiosis: Stormfrost Conduit on non-chain Arcane bolts — arcs to +2 extra nearby foes!
+      if (p.hasStormfrost && wasChilledOrFrozen) {
+        const arcPoints: Vec2[] = [{ x: target.x, y: target.y }];
+        let arcs = 0;
+        for (const extra of this.enemies) {
+          if (extra.dead || extra.reachedGate || extra.id === target.id) continue;
+          if (Math.hypot(extra.x - target.x, extra.y - target.y) <= 2.2) {
+            arcPoints.push({ x: extra.x, y: extra.y });
+            this.applyDamage(extra, p.damage * 0.65, 'magic', {
+              isLightning: true,
+              hasStormfrost: true,
+              sourceTowerId: p.sourceTowerId,
+            });
+            arcs++;
+            if (arcs >= 2) break;
+          }
+        }
+        if (arcs > 0) {
+          this.emit({
+            type: 'lightning',
+            x: target.x,
+            y: target.y,
+            chainPoints: arcPoints,
+            color: '#38bdf8',
+          });
+        }
+      }
     };
 
     if (p.splashRadius > 0) {
@@ -2026,12 +2631,91 @@ export class GameEngine {
           !e.reachedGate &&
           Math.hypot(e.x - ix, e.y - iy) <= p.splashRadius + e.radius,
       );
+
+      // Snapshot pre-impact states for Bombard Symbiosis triggers
+      let shatterburstOrigin: Vec2 | null = null;
+      let blazeDetonationOrigin: Vec2 | null = null;
+      for (const e of hitList) {
+        if (isBombardShell && p.hasShatterburst && e.freezeTimer > 0 && !shatterburstOrigin) {
+          shatterburstOrigin = { x: e.x, y: e.y };
+        }
+        if (
+          isBombardShell &&
+          p.hasVenomfire &&
+          (e.poisonTimer > 0 || e.burnTimer > 0) &&
+          !blazeDetonationOrigin
+        ) {
+          blazeDetonationOrigin = { x: e.x, y: e.y };
+        }
+      }
+
       for (const e of hitList) {
         const d = Math.hypot(e.x - ix, e.y - iy);
         const falloff = d <= p.splashRadius * 0.45 ? 1.0 : 0.78;
         applyEffectsTo(e, falloff);
       }
-      if (p.kind === 'shell' || p.kind === 'fire_shell' || p.kind === 'thunder_shell') {
+
+      // Symbiosis: Shatterburst Siege — launch 4 piercing ice splinters in 1.6-tile radius!
+      if (shatterburstOrigin) {
+        let splinters = 0;
+        const nearby = this.enemies
+          .filter(
+            (e) =>
+              !e.dead &&
+              !e.reachedGate &&
+              Math.hypot(e.x - shatterburstOrigin!.x, e.y - shatterburstOrigin!.y) <= 1.6 + e.radius,
+          )
+          .slice(0, 4);
+        for (const victim of nearby) {
+          victim.slowFactor = Math.max(victim.slowFactor, 0.38);
+          victim.slowTimer = Math.max(victim.slowTimer, 1.8);
+          this.applyDamage(victim, p.damage * 0.42, 'magic', {
+            sourceTowerId: p.sourceTowerId,
+          });
+          splinters++;
+        }
+        this.emitSymbiosisTrigger(
+          'shatterburst',
+          shatterburstOrigin.x,
+          shatterburstOrigin.y,
+          ix,
+          iy,
+          splinters > 0 ? `SHATTER ×${splinters}` : 'SHATTERBURST!',
+        );
+      }
+
+      // Symbiosis: Venomfire Volley — Bombard hitting Poisoned/Burning triggers Blaze Detonation!
+      if (blazeDetonationOrigin) {
+        const detTargets = this.enemies.filter(
+          (e) =>
+            !e.dead &&
+            !e.reachedGate &&
+            Math.hypot(e.x - blazeDetonationOrigin!.x, e.y - blazeDetonationOrigin!.y) <= 1.55 + e.radius,
+        );
+        for (const victim of detTargets) {
+          this.applyDamage(victim, p.damage * 0.5, 'magic', {
+            isBurn: true,
+            sourceTowerId: p.sourceTowerId,
+          });
+        }
+        this.emit({
+          type: 'explosion',
+          x: blazeDetonationOrigin.x,
+          y: blazeDetonationOrigin.y,
+          radius: 1.55,
+          color: '#fb923c',
+        });
+        this.emitSymbiosisTrigger(
+          'venomfire',
+          blazeDetonationOrigin.x,
+          blazeDetonationOrigin.y,
+          undefined,
+          undefined,
+          'BLAZE DETONATION!',
+        );
+      }
+
+      if (isBombardShell) {
         this.emit({
           type: 'explosion',
           x: ix,
@@ -2046,10 +2730,22 @@ export class GameEngine {
       );
       if (target) {
         applyEffectsTo(target, 1.0);
+        // Lv5B Siege Ballista Pierce: skewer extra nearby enemies
+        if (p.pierceCount > 0) {
+          let pierced = 0;
+          for (const extra of this.enemies) {
+            if (extra.dead || extra.reachedGate || extra.id === target.id) continue;
+            if (Math.hypot(extra.x - target.x, extra.y - target.y) <= 1.35 + extra.radius) {
+              applyEffectsTo(extra, 0.85);
+              pierced++;
+              if (pierced >= p.pierceCount) break;
+            }
+          }
+        }
       }
     }
 
-    // Spawn burning pitch hazard zone if applicable (Dragonfire Mortar or Brimstone Oil)
+    // Spawn burning pitch hazard zone if applicable
     if (p.burnDps > 0 && p.burnDuration > 0) {
       this.hazards.push({
         id: this.allocId('hzd'),
@@ -2063,8 +2759,26 @@ export class GameEngine {
         sourceTowerId: p.sourceTowerId,
         slowFactor: 0,
       });
-      // Cap total active hazards to keep simulation lean
-      if (this.hazards.length > 24) {
+      if (this.hazards.length > 26) {
+        this.hazards.shift();
+      }
+    }
+
+    // Spawn frost zone if applicable (Frost Lv5A Absolute Zero Monolith)
+    if (p.frostZoneDuration > 0 && p.slowFactor > 0) {
+      this.hazards.push({
+        id: this.allocId('hzd'),
+        kind: 'frost_zone',
+        x: ix,
+        y: iy,
+        radius: Math.max(1.2, p.splashRadius),
+        dps: 0,
+        remaining: p.frostZoneDuration * 0.65,
+        duration: p.frostZoneDuration * 0.65,
+        sourceTowerId: p.sourceTowerId,
+        slowFactor: p.slowFactor,
+      });
+      if (this.hazards.length > 26) {
         this.hazards.shift();
       }
     }
@@ -2079,7 +2793,6 @@ export class GameEngine {
     for (const m of this.pendingMeteors) {
       m.delay -= dt;
       if (m.delay <= 0) {
-        // Meteor Impact!
         for (const e of this.enemies) {
           if (e.dead || e.reachedGate) continue;
           if (Math.hypot(e.x - m.x, e.y - m.y) <= m.radius + e.radius) {
@@ -2127,7 +2840,6 @@ export class GameEngine {
 
     if (this.hazards.length === 0) return;
 
-    // Each ground enemy takes damage from the strongest burning pool it stands in (no infinite stacking)
     for (const e of this.enemies) {
       if (e.dead || e.reachedGate || e.isFlying) continue;
 
@@ -2155,7 +2867,7 @@ export class GameEngine {
       }
       if (!e.dead && bestFrostSlow > 0) {
         e.slowFactor = Math.max(e.slowFactor, bestFrostSlow);
-        e.slowTimer = Math.max(e.slowTimer, 0.4);
+        e.slowTimer = Math.max(e.slowTimer, 0.45);
       }
     }
   }
@@ -2192,6 +2904,10 @@ export class GameEngine {
     const rally = tower.rallyPoint ?? { x: tower.col + 0.5, y: tower.row + 0.5 };
     const offsets = this.getFormationOffsets(stats.knightCount);
 
+    const hasRunicAegis = this.hasTowerSymbiosis(tower.id, 'runic_aegis');
+    const hasSolarInquisition = this.hasTowerSymbiosis(tower.id, 'solar_inquisition');
+    const hasFrostguard = this.hasTowerSymbiosis(tower.id, 'frostguard');
+
     const existing = this.knights.filter((k) => k.towerId === tower.id);
 
     for (let i = 0; i < stats.knightCount; i++) {
@@ -2203,7 +2919,9 @@ export class GameEngine {
         const k = existing[i];
         const ratio = k.maxHp > 0 ? k.hp / k.maxHp : 1;
         k.maxHp = stats.knightHp;
-        k.hp = healFull ? stats.knightHp : Math.min(stats.knightHp, Math.max(1, Math.round(stats.knightHp * ratio)));
+        k.hp = healFull
+          ? stats.knightHp
+          : Math.min(stats.knightHp, Math.max(1, Math.round(stats.knightHp * ratio)));
         k.damage = stats.knightDamage;
         k.armor = stats.knightArmor;
         k.attackRate = stats.knightAttackRate;
@@ -2212,6 +2930,9 @@ export class GameEngine {
         k.healRate = stats.knightHealRate;
         k.auraDps = stats.knightAuraDps;
         k.magicCleave = stats.knightMagicCleave;
+        k.runicAegis = hasRunicAegis;
+        k.solarInquisition = hasSolarInquisition;
+        k.frostguard = hasFrostguard;
         k.homeX = hx;
         k.homeY = hy;
         if (healFull && !k.alive) {
@@ -2239,6 +2960,9 @@ export class GameEngine {
           healRate: stats.knightHealRate,
           auraDps: stats.knightAuraDps,
           magicCleave: stats.knightMagicCleave,
+          runicAegis: hasRunicAegis,
+          solarInquisition: hasSolarInquisition,
+          frostguard: hasFrostguard,
           engagedEnemyId: null,
           alive: true,
           respawnTimer: 0,
@@ -2263,7 +2987,6 @@ export class GameEngine {
       const off = offsets[i] ?? { x: 0, y: 0 };
       k.homeX = Math.max(0.25, Math.min(GRID_COLS - 0.25, rally.x + off.x));
       k.homeY = Math.max(0.25, Math.min(GRID_ROWS - 0.25, rally.y + off.y));
-      // Disengage if too far from new rally point
       if (k.engagedEnemyId) {
         const enemy = this.enemies.find((e) => e.id === k.engagedEnemyId);
         if (enemy && Math.hypot(enemy.x - k.homeX, enemy.y - k.homeY) > 1.6) {
@@ -2281,7 +3004,6 @@ export class GameEngine {
       if (k.attackAnimTimer > 0) k.attackAnimTimer = Math.max(0, k.attackAnimTimer - dt);
       if (k.hitFlashTimer > 0) k.hitFlashTimer = Math.max(0, k.hitFlashTimer - dt);
 
-      // Vanguard temporary lifetime
       if (k.isVanguard && k.lifetime !== null) {
         k.lifetime -= dt;
         if (k.lifetime <= 0 || !k.alive) {
@@ -2293,7 +3015,6 @@ export class GameEngine {
         }
       }
 
-      // Dead Barracks knight respawning
       if (!k.alive) {
         k.respawnTimer -= dt;
         if (k.respawnTimer <= 0) {
@@ -2307,7 +3028,6 @@ export class GameEngine {
         continue;
       }
 
-      // Paladin radiant AoE aura damage
       if (k.auraDps > 0 && this.phase === 'wave') {
         for (const e of this.enemies) {
           if (e.dead || e.reachedGate || e.isFlying) continue;
@@ -2320,7 +3040,6 @@ export class GameEngine {
         }
       }
 
-      // Check existing engagement
       let target: EnemyInstance | null = null;
       if (k.engagedEnemyId) {
         target =
@@ -2332,7 +3051,6 @@ export class GameEngine {
         }
       }
 
-      // Acquire a new unengaged ground enemy near rally point
       if (!target && this.phase === 'wave') {
         let bestDist = -Infinity;
         for (const e of this.enemies) {
@@ -2351,12 +3069,17 @@ export class GameEngine {
       }
 
       if (target) {
-        // Paladin Order self-heals even in combat
+        // Symbiosis: Frostguard Wall continuously chills engaged foes (30%) & applies +20% damage vuln!
+        if (k.frostguard) {
+          target.slowFactor = Math.max(target.slowFactor, 0.3);
+          target.slowTimer = Math.max(target.slowTimer, 0.75);
+          target.frostguardTimer = Math.max(target.frostguardTimer, 0.75);
+        }
+
         if (k.auraDps > 0 && k.healRate > 0 && k.hp < k.maxHp) {
           k.hp = Math.min(k.maxHp, k.hp + k.healRate * dt);
         }
 
-        // Move toward melee contact position
         const dx = target.x - k.x;
         const dy = target.y - k.y;
         const d = Math.hypot(dx, dy);
@@ -2366,7 +3089,6 @@ export class GameEngine {
           k.x += (dx / d) * move;
           k.y += (dy / d) * move;
         } else {
-          // Strike engaged enemy
           k.attackCooldown -= dt;
           if (k.attackCooldown <= 0) {
             k.attackCooldown = 1 / Math.max(0.3, k.attackRate);
@@ -2375,7 +3097,34 @@ export class GameEngine {
             this.applyDamage(target, k.damage, dmgType, {
               sourceTowerId: k.towerId,
             });
-            // Spellblades magic-cleave up to 2 extra adjacent ground foes
+
+            // Symbiosis: Runic Aegis bonus magic-cleave strike
+            if (k.runicAegis) {
+              this.applyDamage(target, k.damage * 0.25, 'magic', {
+                sourceTowerId: k.towerId,
+              });
+              if (!k.magicCleave) {
+                for (const extra of this.enemies) {
+                  if (extra.id === target.id || extra.dead || extra.reachedGate || extra.isFlying) {
+                    continue;
+                  }
+                  if (Math.hypot(extra.x - k.x, extra.y - k.y) <= 0.95) {
+                    this.applyDamage(extra, k.damage * 0.5, 'magic', {
+                      sourceTowerId: k.towerId,
+                    });
+                    break;
+                  }
+                }
+              }
+            }
+
+            // Symbiosis: Solar Inquisition applies Solar Burn on hit
+            if (k.solarInquisition && !target.dead) {
+              target.burnDps = Math.max(target.burnDps, Math.max(14, k.damage * 0.45));
+              target.burnTimer = Math.max(target.burnTimer, 3.0);
+            }
+
+            // Spellblades / Astral Blademasters magic-cleave up to 2 extra adjacent ground foes
             if (k.magicCleave) {
               let cleaved = 0;
               for (const extra of this.enemies) {
@@ -2388,7 +3137,7 @@ export class GameEngine {
                   continue;
                 }
                 if (Math.hypot(extra.x - k.x, extra.y - k.y) <= 0.95) {
-                  this.applyDamage(extra, k.damage * 0.7, 'magic', {
+                  this.applyDamage(extra, k.damage * 0.72, 'magic', {
                     sourceTowerId: k.towerId,
                   });
                   cleaved++;
@@ -2400,7 +3149,6 @@ export class GameEngine {
           }
         }
       } else {
-        // Out of combat: walk back to rally point and heal
         const dx = k.homeX - k.x;
         const dy = k.homeY - k.y;
         const d = Math.hypot(dx, dy);
@@ -2432,6 +3180,16 @@ export class GameEngine {
     const dmg = rawDamage * (1 - Math.min(0.75, knight.armor));
     knight.hp -= dmg;
     knight.hitFlashTimer = 0.12;
+
+    // Symbiosis: Runic Aegis reflects 30% magic damage back to attackers!
+    if (knight.runicAegis && !enemy.dead) {
+      const reflected = rawDamage * 0.3;
+      this.applyDamage(enemy, reflected, 'magic', {
+        sourceTowerId: knight.towerId,
+      });
+      this.emitSymbiosisTrigger('runic_aegis', knight.x, knight.y, enemy.x, enemy.y, 'AEGIS REFLECT');
+    }
+
     if (knight.hp <= 0) {
       knight.hp = 0;
       knight.alive = false;
@@ -2444,14 +3202,15 @@ export class GameEngine {
   }
 
   // ---------------------------------------------------------------------------
-  // Serialization & Deserialization (Lossless Save / Resume)
+  // Serialization & Deserialization (Lossless Save / Resume v2)
   // ---------------------------------------------------------------------------
 
   serialize(): SerializedRunState {
     return {
-      version: SAVE_VERSION,
+      version: SAVE_STATE_VERSION,
       seed: this.seed,
       biome: this.biome,
+      difficulty: this.difficulty,
       rngState: this.rng.getState(),
       nextEntityId: this.nextEntityId,
       phase: this.phase,
@@ -2492,7 +3251,7 @@ export class GameEngine {
   }
 
   static deserialize(data: SerializedRunState): GameEngine {
-    const engine = new GameEngine(data.seed, data.biome);
+    const engine = new GameEngine(data.seed, data.biome, data.difficulty ?? 'knight');
     engine.rng = SeededRNG.fromState(data.rngState);
     engine.nextEntityId = data.nextEntityId;
     engine.phase = data.phase;
@@ -2529,6 +3288,7 @@ export class GameEngine {
     engine.spawnQueue = data.spawnQueue.map((s) => ({ ...s }));
     engine.currentWaveReward = data.currentWaveReward;
     engine.stats = { ...data.stats };
+    engine.recomputeSymbiosisLinks();
     return engine;
   }
 }

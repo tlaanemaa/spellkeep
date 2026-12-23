@@ -1,6 +1,12 @@
-import type { BiomeId, SerializedRunState } from './types.ts';
+import {
+  SAVE_STATE_VERSION,
+  type BiomeId,
+  type DifficultyId,
+  type SerializedRunState,
+} from './types.ts';
 
-const ACTIVE_RUN_KEY = 'spellkeep:active_run:v1';
+const ACTIVE_RUN_KEY = 'spellkeep:active_run:v2';
+const LEGACY_ACTIVE_RUN_KEY = 'spellkeep:active_run:v1';
 const HIGH_SCORES_KEY = 'spellkeep:high_scores:v1';
 const SETTINGS_KEY = 'spellkeep:settings:v1';
 
@@ -9,6 +15,7 @@ export interface BiomeHighScore {
   bestScore: number;
   victories: number;
   bestSeed: string;
+  bestDifficulty?: DifficultyId;
   updatedAt: number;
 }
 
@@ -17,11 +24,13 @@ export type HighScoresMap = Record<BiomeId, BiomeHighScore>;
 export interface GameSettings {
   soundMuted: boolean;
   speed: 1 | 2 | 3;
+  difficulty: DifficultyId;
 }
 
 const DEFAULT_SETTINGS: GameSettings = {
   soundMuted: false,
   speed: 1,
+  difficulty: 'knight',
 };
 
 function defaultBiomeScore(): BiomeHighScore {
@@ -36,7 +45,11 @@ function defaultBiomeScore(): BiomeHighScore {
 
 function getSafeStorage(): Storage | null {
   try {
-    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+    if (
+      typeof globalThis !== 'undefined' &&
+      'localStorage' in globalThis &&
+      globalThis.localStorage
+    ) {
       const testKey = '__spellkeep_test__';
       globalThis.localStorage.setItem(testKey, '1');
       globalThis.localStorage.removeItem(testKey);
@@ -46,6 +59,10 @@ function getSafeStorage(): Storage | null {
     return null;
   }
   return null;
+}
+
+function isValidDifficulty(val: unknown): val is DifficultyId {
+  return val === 'squire' || val === 'knight' || val === 'archmage';
 }
 
 export function saveActiveRun(state: SerializedRunState): boolean {
@@ -63,10 +80,20 @@ export function loadActiveRun(): SerializedRunState | null {
   const storage = getSafeStorage();
   if (!storage) return null;
   try {
+    // Gracefully clear incompatible v1 active saves while preserving v1 high scores
+    if (storage.getItem(LEGACY_ACTIVE_RUN_KEY)) {
+      storage.removeItem(LEGACY_ACTIVE_RUN_KEY);
+    }
     const raw = storage.getItem(ACTIVE_RUN_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as SerializedRunState;
-    if (!parsed || typeof parsed.seed !== 'string' || typeof parsed.biome !== 'string') {
+    if (
+      !parsed ||
+      parsed.version !== SAVE_STATE_VERSION ||
+      typeof parsed.seed !== 'string' ||
+      typeof parsed.biome !== 'string' ||
+      !isValidDifficulty(parsed.difficulty)
+    ) {
       return null;
     }
     return parsed;
@@ -80,6 +107,7 @@ export function clearActiveRun(): void {
   if (!storage) return;
   try {
     storage.removeItem(ACTIVE_RUN_KEY);
+    storage.removeItem(LEGACY_ACTIVE_RUN_KEY);
   } catch {
     // ignore storage errors
   }
@@ -114,6 +142,7 @@ export function recordRunScore(
   score: number,
   seed: string,
   wonCampaign: boolean,
+  difficulty: DifficultyId = 'knight',
 ): HighScoresMap {
   const scores = loadHighScores();
   const cur = scores[biome];
@@ -122,6 +151,7 @@ export function recordRunScore(
     bestScore: Math.max(cur.bestScore, score),
     victories: cur.victories + (wonCampaign ? 1 : 0),
     bestSeed: score >= cur.bestScore ? seed : cur.bestSeed,
+    bestDifficulty: score >= cur.bestScore ? difficulty : cur.bestDifficulty,
     updatedAt: Date.now(),
   };
   scores[biome] = updated;
@@ -145,9 +175,13 @@ export function loadSettings(): GameSettings {
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<GameSettings>;
     const speed = parsed.speed === 2 || parsed.speed === 3 ? parsed.speed : 1;
+    const difficulty = isValidDifficulty(parsed.difficulty)
+      ? parsed.difficulty
+      : DEFAULT_SETTINGS.difficulty;
     return {
       soundMuted: Boolean(parsed.soundMuted),
       speed,
+      difficulty,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

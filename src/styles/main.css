@@ -954,6 +954,9 @@ button:disabled {
   gap: 2px;
   padding: 7px 9px;
   min-height: 46px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   border-radius: 10px;
   background: linear-gradient(180deg, rgba(212, 166, 74, 0.18) 0%, rgba(28, 39, 64, 0.95) 100%);
   border: 1px solid rgba(212, 166, 74, 0.55);
@@ -999,9 +1002,8 @@ button:disabled {
 .upgrade-card-tag {
   font-size: 10.5px;
   color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  line-height: 1.25;
 }
 
 .max-tier-banner {
@@ -2354,5 +2356,647 @@ button:disabled {
   to {
     opacity: 1;
     transform: scale(1);
+  }
+}
+
+
+/* ============================================================================
+   SPELLKEEP v2.0 — Ornate Illuminated Medieval Menus, Atlas Sprites,
+   Difficulty Selector, 5-Tier Mythic Inspector & Symbiosis Grimoire
+   ============================================================================ */
+
+/* Real Pixel-Art Sprite Thumbnails straight from atlas.png */
+.atlas-sprite {
+  display: inline-block;
+  background-image: url('/sprites/atlas.png');
+  background-repeat: no-repeat;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+}
+
+/* Ornate Illuminated Panel & Brass Filigree Corners */
+.ornate-panel {
+  position: relative;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(212, 166, 74, 0.14) 0%, transparent 52%),
+    linear-gradient(180deg, rgba(22, 30, 50, 0.97) 0%, rgba(13, 19, 34, 0.98) 100%);
+  border: 1.5px solid rgba(212, 166, 74, 0.56);
+  box-shadow:
+    0 20px 56px rgba(0, 0, 0, 0.78),
+    inset 0 0 0 3px rgba(10, 14, 24, 0.72),
+    inset 0 0 0 4px rgba(212, 166, 74, 0.18),
+    0 0 32px rgba(212, 166, 74, 0.12);
+}
+
+.title-card.ornate-panel {
+  border-radius: 18px;
+  padding: 18px 15px 16px;
+}
+
+.filigree-corner {
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.filigree-corner::before,
+.filigree-corner::after {
+  content: '';
+  position: absolute;
+  background: linear-gradient(135deg, #fbe6a2, #b88022);
+  border-radius: 1px;
+}
+
+.filigree-corner.tl { top: 6px; left: 6px; }
+.filigree-corner.tl::before { top: 0; left: 0; width: 13px; height: 2px; }
+.filigree-corner.tl::after { top: 0; left: 0; width: 2px; height: 13px; }
+
+.filigree-corner.tr { top: 6px; right: 6px; }
+.filigree-corner.tr::before { top: 0; right: 0; width: 13px; height: 2px; }
+.filigree-corner.tr::after { top: 0; right: 0; width: 2px; height: 13px; }
+
+.filigree-corner.bl { bottom: 6px; left: 6px; }
+.filigree-corner.bl::before { bottom: 0; left: 0; width: 13px; height: 2px; }
+.filigree-corner.bl::after { bottom: 0; left: 0; width: 2px; height: 13px; }
+
+.filigree-corner.br { bottom: 6px; right: 6px; }
+.filigree-corner.br::before { bottom: 0; right: 0; width: 13px; height: 2px; }
+.filigree-corner.br::after { bottom: 0; right: 0; width: 2px; height: 13px; }
+
+/* Title Screen Atmospheric Embers & Rotating Crest Rune Halo */
+.title-embers {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.title-ember {
+  position: absolute;
+  bottom: -14px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff3b0 0%, #f59e0b 55%, transparent 100%);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.85);
+  opacity: 0;
+  animation: ember-rise 7s linear infinite;
+}
+
+@keyframes ember-rise {
+  0% { transform: translateY(0) translateX(0) scale(0.7); opacity: 0; }
+  18% { opacity: 0.85; }
+  65% { opacity: 0.5; }
+  100% { transform: translateY(-92vh) translateX(26px) scale(0.25); opacity: 0; }
+}
+
+.title-card {
+  position: relative;
+  z-index: 2;
+}
+
+.crest-stage {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.crest-rune-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(243, 210, 122, 0.45);
+  box-shadow: 0 0 22px rgba(79, 195, 247, 0.2), inset 0 0 18px rgba(212, 166, 74, 0.22);
+  animation: rune-spin 26s linear infinite;
+}
+
+@keyframes rune-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.rune-divider {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 72%;
+  gap: 8px;
+  margin: 1px 0 2px;
+}
+
+.rune-divider::before,
+.rune-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(212, 166, 74, 0.65), transparent);
+}
+
+.rune-diamond {
+  width: 7px;
+  height: 7px;
+  background: linear-gradient(135deg, #fff1b8, #d4a64a);
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px rgba(243, 210, 122, 0.7);
+}
+
+/* Shimmering Metallic CTA */
+.shimmer-cta {
+  position: relative;
+  overflow: hidden;
+}
+
+.shimmer-cta::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 70%;
+  height: 100%;
+  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, 0.34) 50%, transparent 80%);
+  animation: cta-shimmer 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes cta-shimmer {
+  0%, 62% { left: -120%; }
+  100% { left: 155%; }
+}
+
+/* Difficulty Selector on Title Screen */
+.section-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.section-label-row .section-label {
+  margin-bottom: 0;
+}
+
+.diff-summary-chip {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  background: rgba(212, 166, 74, 0.14);
+  border: 1px solid rgba(212, 166, 74, 0.32);
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.diff-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.diff-pill-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+  padding: 7px 5px;
+  border-radius: 10px;
+  background: rgba(20, 29, 48, 0.85);
+  border: 1px solid var(--border-subtle);
+  min-height: 48px;
+}
+
+.diff-pill-card:hover {
+  border-color: var(--border-gold);
+  background: rgba(28, 40, 65, 0.92);
+}
+
+.diff-pill-card.selected {
+  background: linear-gradient(180deg, rgba(212, 166, 74, 0.22) 0%, rgba(25, 36, 58, 0.96) 100%);
+  border-color: var(--gold-bright);
+  box-shadow: 0 0 16px rgba(212, 166, 74, 0.24);
+}
+
+.diff-pill-card.diff-archmage.selected {
+  background: linear-gradient(180deg, rgba(239, 68, 68, 0.22) 0%, rgba(30, 22, 42, 0.96) 100%);
+  border-color: #f87171;
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.28);
+}
+
+.diff-pill-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--parchment);
+}
+
+.diff-pill-top .icon-svg {
+  font-size: 12px;
+  color: var(--gold-bright);
+}
+
+.diff-pill-card.diff-archmage .diff-pill-top .icon-svg {
+  color: #f87171;
+}
+
+.diff-pill-card.diff-squire .diff-pill-top .icon-svg {
+  color: #4ade80;
+}
+
+.diff-pill-sub {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+/* Wave Banner Elite Badge & Enemy Mini-Sprites */
+.enemy-badge-sprite {
+  border-radius: 3px;
+}
+
+.elite-mini-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #fde047;
+  margin-left: 1px;
+}
+
+.trait-chip.elite {
+  background: rgba(250, 204, 21, 0.2);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+
+/* Placement Confirm Popover Tower Brief & Symbiosis Preview */
+.confirm-tower-brief {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.confirm-tower-copy {
+  min-width: 0;
+}
+
+.confirm-tower-name {
+  font-family: var(--font-display);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--parchment);
+  line-height: 1.15;
+}
+
+.confirm-tower-role {
+  font-size: 9.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 196px;
+}
+
+.confirm-sym-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.confirm-sym-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #f8fafc;
+  background: color-mix(in srgb, var(--sym-color, #67e8f9) 24%, rgba(15, 23, 42, 0.92));
+  border: 1px solid color-mix(in srgb, var(--sym-color, #67e8f9) 68%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--sym-color, #67e8f9) 28%, transparent);
+}
+
+/* 5-Tier Tower Inspector Stats, Symbiosis Chips & Mythic Upgrade Card */
+.inspector-icon-badge.sprite-badge {
+  width: 38px;
+  height: 38px;
+  padding: 1px;
+  background: radial-gradient(circle, rgba(212, 166, 74, 0.16) 0%, rgba(15, 23, 42, 0.9) 100%);
+}
+
+.level-pill.mythic {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.35), rgba(217, 119, 6, 0.32));
+  border-color: #fde047;
+  color: #fef9c3;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.35);
+}
+
+.inspector-stats-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.stat-chip {
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+}
+
+.stat-chip.gold {
+  color: var(--gold-bright);
+  border-color: rgba(212, 166, 74, 0.42);
+}
+
+.stat-chip.type-magic {
+  color: #d8b4fe;
+  border-color: rgba(168, 85, 247, 0.45);
+  background: rgba(88, 28, 135, 0.25);
+}
+
+.stat-chip.type-physical {
+  color: #fed7aa;
+  border-color: rgba(251, 146, 60, 0.38);
+  background: rgba(124, 45, 18, 0.22);
+}
+
+.sym-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #f8fafc;
+  background: color-mix(in srgb, var(--sym-color, #67e8f9) 24%, rgba(15, 23, 42, 0.92));
+  border: 1px solid color-mix(in srgb, var(--sym-color, #67e8f9) 62%, transparent);
+}
+
+.upgrade-deltas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 1px 0;
+}
+
+.delta-chip {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(74, 222, 128, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.38);
+  color: #bbf7d0;
+}
+
+.upgrade-card-btn.mythic {
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.26) 0%, rgba(120, 53, 15, 0.42) 50%, rgba(28, 39, 64, 0.96) 100%);
+  border: 1.5px solid #fde047;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.26), inset 0 1px 0 rgba(255, 250, 224, 0.38);
+}
+
+.upgrade-card-btn.mythic .upgrade-card-name {
+  color: #fef08a;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.max-tier-banner.mythic-apex {
+  background: linear-gradient(135deg, rgba(250, 204, 21, 0.2) 0%, rgba(30, 41, 59, 0.94) 100%);
+  border: 1px solid rgba(250, 204, 21, 0.65);
+}
+
+/* 4-Tab Illustrated Grimoire (Towers, Symbiosis, Bestiary) */
+.modal-tabs.four-tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+  gap: 5px;
+}
+
+.grimoire-tower-card {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(26, 36, 58, 0.9) 0%, rgba(16, 23, 39, 0.95) 100%);
+  border: 1px solid rgba(212, 166, 74, 0.28);
+  border-left: 3px solid var(--tower-accent, var(--gold));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.grimoire-tower-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.grimoire-sprite-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.grimoire-sprite-frame {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.08) 0%, rgba(10, 15, 26, 0.92) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.grimoire-sprite-frame.mythic {
+  border-color: rgba(250, 204, 21, 0.62);
+  background: radial-gradient(circle, rgba(250, 204, 21, 0.18) 0%, rgba(12, 18, 32, 0.94) 100%);
+}
+
+.grimoire-arrow {
+  font-size: 11px;
+  color: var(--gold);
+  font-weight: 800;
+}
+
+.grimoire-tower-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.grimoire-cost {
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  color: var(--gold-bright);
+  margin-left: 4px;
+}
+
+.grimoire-summary {
+  font-size: 10.5px;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.tier-ladder {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(9, 14, 24, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.tier-step strong {
+  color: var(--parchment);
+}
+
+.tier-step em {
+  color: var(--gold-bright);
+  font-style: normal;
+  font-weight: 700;
+}
+
+.grimoire-combo-hint {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #93c5fd;
+}
+
+/* Symbiosis Recipe Cards */
+.symbiosis-card {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(24, 34, 56, 0.9) 0%, rgba(15, 22, 38, 0.95) 100%);
+  border: 1px solid color-mix(in srgb, var(--sym-color, #67e8f9) 36%, rgba(148, 163, 184, 0.2));
+  border-left: 3px solid var(--sym-color, #67e8f9);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.symbiosis-card.is-active {
+  box-shadow: 0 0 18px color-mix(in srgb, var(--sym-color, #67e8f9) 25%, transparent);
+  border-color: color-mix(in srgb, var(--sym-color, #67e8f9) 70%, transparent);
+}
+
+.symbiosis-card-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.symbiosis-pair-sprites {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sym-sprite-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 15, 26, 0.9);
+  border: 1px solid color-mix(in srgb, var(--sym-color, #67e8f9) 42%, transparent);
+}
+
+.sym-plus {
+  font-size: 12px;
+  color: var(--sym-color, #67e8f9);
+  text-shadow: 0 0 8px var(--sym-color, #67e8f9);
+}
+
+.symbiosis-title-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.symbiosis-name {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--parchment);
+}
+
+.symbiosis-partners {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.sym-active-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(74, 222, 128, 0.22);
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  color: #bbf7d0;
+  flex-shrink: 0;
+}
+
+/* Bestiary Real Pixel-Art Sprite Box */
+.bestiary-sprite-box {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.08) 0%, rgba(10, 15, 26, 0.9) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  flex-shrink: 0;
+}
+
+.bestiary-sprite-box.boss {
+  width: 48px;
+  height: 48px;
+  border-color: rgba(248, 113, 113, 0.65);
+  background: radial-gradient(circle, rgba(239, 68, 68, 0.2) 0%, rgba(16, 12, 24, 0.95) 100%);
+}
+
+.bestiary-sub {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+/* Compact phone inspector tightening so 5-tier stat chips + branch cards fit neatly */
+@media (max-height: 700px) and (orientation: portrait) {
+  .inspector-stats-bar {
+    gap: 3px;
+  }
+  .stat-chip {
+    font-size: 9.5px;
+    padding: 1.5px 5px;
+  }
+  .upgrade-card-btn {
+    padding: 5px 8px;
+    min-height: 40px;
   }
 }
