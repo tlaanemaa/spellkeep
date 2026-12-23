@@ -259,12 +259,9 @@ interface EnemyActor {
   sprite: Sprite;
   flashSprite: Sprite;
   eliteCrown: Sprite;
-  statusGfx: Graphics;
-  hpBar: Graphics;
   type: EnemyType;
   phase: number;
   facing: 1 | -1;
-  lastHpRatio: number;
   lastDustTime: number;
   lastPoisonTime: number;
   lastAmbientTime: number;
@@ -287,9 +284,7 @@ interface KnightActor {
   auraGlow: Sprite;
   sprite: Sprite;
   flashSprite: Sprite;
-  hpBar: Graphics;
   lastFrame: string;
-  lastHpRatio: number;
 }
 
 interface NodeAnimActor {
@@ -395,7 +390,7 @@ function drawDashedLine(
 // -----------------------------------------------------------------------------
 
 export class GameRenderer {
-  private readonly canvas: HTMLCanvasElement;
+  private canvas: HTMLCanvasElement;
   readonly readyPromise: Promise<void>;
 
   private app: Application | null = null;
@@ -403,6 +398,8 @@ export class GameRenderer {
   private tex: UtilityTextures | null = null;
   private ready = false;
   private destroyed = false;
+  private recovering = false;
+  private recoveryCount = 0;
 
   // Layout state (always valid synchronously even before Pixi async init completes)
   private cssWidth = 360;
@@ -499,8 +496,10 @@ export class GameRenderer {
   private ambientMotes: AmbientParticle[] = [];
   private ambientSprites: Sprite[] = [];
 
-  // Layer 6: Floating Combat Texts, Node Badge, Spell Reticle
+  // Layer 6: Batched Unit HP/Status Overlays, Floating Combat Texts, Node Badge, Spell Reticle
   private layer6Ui: Container | null = null;
+  private unitOverlayGfx: Graphics | null = null;
+  private unitOverlayGfxHasContent = false;
   private spellReticleContainer: Container | null = null;
   private spellReticleRune: Sprite | null = null;
   private spellReticleGfx: Graphics | null = null;
@@ -534,10 +533,23 @@ export class GameRenderer {
     this.updateLayoutMetrics(w, h, initialDpr);
     this.initAmbientData();
 
-    // Handle iOS Safari / WebKit WebGL context loss & restoration cleanly
-    this.canvas.addEventListener(
+    this.readyPromise = this.initPixi();
+  }
+
+  getCanvas(): HTMLCanvasElement {
+    return this.canvas;
+  }
+
+  private getEffectiveMaxParticles(): number {
+    return this.dpr > 1.5 || this.cssWidth < 600 ? 150 : MAX_PARTICLES;
+  }
+
+  private attachCanvasContextListeners(targetCanvas: HTMLCanvasElement): void {
+    // Registered AFTER app.init() so PixiJS's GlContextSystem runs first
+    targetCanvas.addEventListener(
       'webglcontextlost',
       (e) => {
+        if (targetCanvas !== this.canvas) return;
         e.preventDefault();
         this.contextLost = true;
         this.contextLostCount++;
@@ -552,40 +564,175 @@ export class GameRenderer {
             dpr: this.dpr,
             canvasW: this.canvas.width,
             canvasH: this.canvas.height,
+            enemies: this.enemyActors.size,
+            towers: this.towerActors.size,
+            particles: this.particles.length,
           },
           true,
         );
       },
       false,
     );
-    this.canvas.addEventListener(
+    targetCanvas.addEventListener(
       'webglcontextrestored',
       () => {
+        if (targetCanvas !== this.canvas) return;
         this.contextLost = false;
         this.contextRestoredCount++;
-        // Re-upload sprite atlas & utility textures so models recover alongside terrain
-        if (this.sheet?.textureSource && !this.sheet.textureSource.destroyed) {
-          this.sheet.textureSource.update();
-        }
-        this.tex?.updateAll();
-        this.terrainDirty = true;
-        this.staticWorldDirty = true;
-        this.backdropDirty = true;
         telemetry.log(
           'webgl_context_restored',
-          `WebGL context restored (#${this.contextRestoredCount})`,
+          `WebGL context restored (#${this.contextRestoredCount}) — rebuilding clean GPU state`,
           'warn',
           {
             restoredCount: this.contextRestoredCount,
-            atlasValid: Boolean(this.sheet?.textureSource && !this.sheet.textureSource.destroyed),
           },
           true,
         );
+        void this.recoverRenderer('context_restored');
       },
       false,
     );
+  }
 
-    this.readyPromise = this.initPixi();
+  private async recoverRenderer(reason: string): Promise<void> {
+    if (this.destroyed || this.recovering) return;
+    const parent = typeof document !== 'undefined' ? this.canvas.parentElement : null;
+    if (!parent) return;
+    this.recovering = true;
+    this.ready = false;
+
+    try {
+      const oldCanvas = this.canvas;
+      const oldApp = this.app;
+      const oldTex = this.tex;
+      const oldTerrainTex = this.terrainTexture;
+
+      this.app = null;
+      this.tex = null;
+      this.sheet = null;
+      this.terrainTexture = null;
+
+      // Clear managed references (old stage will be destroyed with oldApp)
+      this.towerActors.clear();
+      this.enemyActors.clear();
+      this.knightActors.clear();
+      this.floatingTextPool.clear();
+      this.staticActorContainers = [];
+      this.swayingTrees = [];
+      this.nodeAnimActors = [];
+      this.pondRippleActors = [];
+      this.portalContainer = null;
+      this.portalSprite = null;
+      this.portalVortex = null;
+      this.portalGlow = null;
+      this.castleContainer = null;
+      this.castleSprite = null;
+      this.castleTorchL = null;
+      this.castleTorchR = null;
+      this.castleCrystalGlow = null;
+      this.backdropGfx = null;
+      this.worldContainer = null;
+      this.layer0Terrain = null;
+      this.terrainSprite = null;
+      this.terrainAnimLayer = null;
+      this.layer1Decals = null;
+      this.craterContainer = null;
+      this.craterSprites = [];
+      this.hazardGfx = null;
+      this.hazardGfxHasContent = false;
+      this.overlayGfx = null;
+      this.symbiosisGfx = null;
+      this.symbiosisGfxHasContent = false;
+      this.symbiosisBeadPool = [];
+      this.layer2Actors = null;
+      this.ghostContainer = null;
+      this.ghostGlow = null;
+      this.ghostSprite = null;
+      this.layer3Projectiles = null;
+      this.projectileGfx = null;
+      this.projectileGlowPool = [];
+      this.layer4Vfx = null;
+      this.lightPool = [];
+      this.meteorRunePool = [];
+      this.vfxGfx = null;
+      this.ringSprites = [];
+      this.slashSprites = [];
+      this.pillarSprites = [];
+      this.particleSprites = [];
+      this.layer5Atmosphere = null;
+      this.cloudShadows = [];
+      this.lightShafts = [];
+      this.bossVignetteGfx = null;
+      this.ambientSprites = [];
+      this.layer6Ui = null;
+      this.unitOverlayGfx = null;
+      this.unitOverlayGfxHasContent = false;
+      this.spellReticleContainer = null;
+      this.spellReticleRune = null;
+      this.spellReticleGfx = null;
+      this.nodeBadgeContainer = null;
+      this.nodeBadgeBg = null;
+      this.nodeBadgeText = null;
+
+      // Swap in a fresh <canvas> DOM element so the new WebGL2 context starts 100% clean
+      const freshCanvas = document.createElement('canvas');
+      freshCanvas.id = oldCanvas.id || 'game-canvas';
+      const aria = oldCanvas.getAttribute('aria-label');
+      if (aria) freshCanvas.setAttribute('aria-label', aria);
+      freshCanvas.className = oldCanvas.className;
+      parent.replaceChild(freshCanvas, oldCanvas);
+      this.canvas = freshCanvas;
+
+      // Cleanly dispose old GPU objects on the detached canvas
+      try {
+        oldTerrainTex?.destroy(true);
+      } catch {
+        // ignore
+      }
+      try {
+        oldTex?.destroy();
+      } catch {
+        // ignore
+      }
+      try {
+        oldApp?.destroy(false, { children: true });
+      } catch {
+        // ignore
+      }
+      try {
+        await Assets.unload('./sprites/atlas.json');
+      } catch {
+        // ignore
+      }
+
+      this.contextLost = false;
+      this.recoveryCount++;
+      await this.initPixi();
+
+      const rebuiltSheet = this.sheet as Spritesheet | null;
+      telemetry.log(
+        'webgl_recovery_ok',
+        `WebGL renderer rebuilt cleanly (${reason}, #${this.recoveryCount})`,
+        'info',
+        {
+          reason,
+          recoveryCount: this.recoveryCount,
+          ready: this.ready,
+          atlasW: rebuiltSheet?.textureSource?.width ?? 0,
+        },
+        true,
+      );
+    } catch (err) {
+      telemetry.log(
+        'webgl_recovery_error',
+        err instanceof Error ? err.message : String(err),
+        'error',
+        { reason },
+        true,
+      );
+    } finally {
+      this.recovering = false;
+    }
   }
 
   private async initPixi(): Promise<void> {
@@ -630,6 +777,7 @@ export class GameRenderer {
       }
 
       this.buildSceneGraph();
+      this.attachCanvasContextListeners(this.canvas);
 
       // Apply any resize/map that arrived while async init was in flight
       app.renderer.resize(this.cssWidth, this.cssHeight, Math.min(this.dpr, 2));
@@ -875,9 +1023,12 @@ export class GameRenderer {
     this.bossVignetteGfx.visible = false;
     stage.addChild(this.bossVignetteGfx);
 
-    // Layer 6 — Spell Reticle, Power Node Badge, Floating Combat Texts
+    // Layer 6 — Batched Unit HP/Status Overlays, Spell Reticle, Power Node Badge, Floating Combat Texts
     this.layer6Ui = new Container();
     this.worldContainer.addChild(this.layer6Ui);
+
+    this.unitOverlayGfx = new Graphics();
+    this.layer6Ui.addChild(this.unitOverlayGfx);
 
     this.spellReticleContainer = new Container();
     this.spellReticleContainer.visible = false;
@@ -990,8 +1141,6 @@ export class GameRenderer {
       this.terrainDirty = true;
       this.staticWorldDirty = true;
       this.backdropDirty = true;
-      for (const a of this.enemyActors.values()) a.lastHpRatio = -1;
-      for (const a of this.knightActors.values()) a.lastHpRatio = -1;
 
       // Re-spread full-canvas atmosphere motes & clouds if viewport aspect/size shifted noticeably
       if (
@@ -1086,6 +1235,8 @@ export class GameRenderer {
 
     return {
       ready: this.ready,
+      recovering: this.recovering,
+      recoveryCount: this.recoveryCount,
       contextLost: this.contextLost,
       lostCount: this.contextLostCount,
       restoredCount: this.contextRestoredCount,
@@ -1198,6 +1349,16 @@ export class GameRenderer {
         this.getDiagnostics(engine),
         true,
       );
+
+      // Auto-recover if WebGL left a stale INVALID_OPERATION (0x502) or invalid atlas after context restore
+      if (
+        !this.recovering &&
+        this.recoveryCount < 4 &&
+        (issues.includes('atlas_source_invalid') ||
+          (this.contextRestoredCount > 0 && issues.includes('gl_err_0x502')))
+      ) {
+        void this.recoverRenderer(`watchdog:${issues.join(',')}`);
+      }
     }
   }
 
@@ -1707,8 +1868,9 @@ export class GameRenderer {
     additive = true,
     gravity = 0.6,
   ): void {
+    const cap = this.getEffectiveMaxParticles();
     for (let i = 0; i < count; i++) {
-      if (this.particles.length >= MAX_PARTICLES) {
+      if (this.particles.length >= cap) {
         this.particles.shift();
       }
       const ang = Math.random() * Math.PI * 2;
@@ -1738,7 +1900,8 @@ export class GameRenderer {
   }
 
   private spawnSingleParticle(p: VfxParticle): void {
-    if (this.particles.length >= MAX_PARTICLES) {
+    const cap = this.getEffectiveMaxParticles();
+    if (this.particles.length >= cap) {
       this.particles.shift();
     }
     this.particles.push(p);
@@ -2294,13 +2457,21 @@ export class GameRenderer {
     this.renderGroundOverlays(engine, overlay, t);
     this.renderSymbiosisTethers(engine, overlay, t);
 
+    // Clear batched unit HP/status overlay before knight & enemy sync
+    let unitOverlayDrawn = false;
+    if (this.unitOverlayGfx && this.unitOverlayGfxHasContent) {
+      this.unitOverlayGfx.clear();
+      this.unitOverlayGfxHasContent = false;
+    }
+
     // Layer 2: Living World (Swaying Trees, Portal, Castle, Towers, Ghost, Knights, Enemies)
     this.updateSwayingTrees(t);
     this.updateLandmarks(engine, t);
     this.syncTowers(engine, t);
     this.updatePlacementGhost(engine, overlay, t);
-    this.syncKnights(engine, t);
-    this.syncEnemies(engine, t);
+    if (this.syncKnights(engine, t)) unitOverlayDrawn = true;
+    if (this.syncEnemies(engine, t)) unitOverlayDrawn = true;
+    this.unitOverlayGfxHasContent = unitOverlayDrawn;
 
     // Layer 3: Dynamic Projectiles & Trails
     this.renderProjectiles(engine, t);
@@ -3393,10 +3564,12 @@ export class GameRenderer {
   // Layer 2: Friendly Knights
   // ---------------------------------------------------------------------------
 
-  private syncKnights(engine: GameEngine, t: number): void {
-    if (!this.layer2Actors || !this.tex) return;
+  private syncKnights(engine: GameEngine, t: number): boolean {
+    if (!this.layer2Actors || !this.tex) return false;
     const ts = this.tileSize;
     const seen = new Set<string>();
+    const ov = this.unitOverlayGfx;
+    let drewOverlay = false;
 
     for (const k of engine.knights) {
       if (!k.alive) continue;
@@ -3545,24 +3718,20 @@ export class GameRenderer {
         actor.flashSprite.visible = false;
       }
 
-      // HP bar (shown when injured or Vanguard)
+      // Batched HP bar on shared unitOverlayGfx (zero per-knight Graphics!)
       const hpRatio = clamp(k.hp / Math.max(1, k.maxHp), 0, 1);
-      if (hpRatio < 0.99 || k.isVanguard) {
-        actor.hpBar.visible = true;
-        if (Math.abs(hpRatio - actor.lastHpRatio) > 0.015 || actor.lastHpRatio < 0) {
-          actor.lastHpRatio = hpRatio;
-          this.drawMiniHpBar(
-            actor.hpBar,
-            ts * 0.62,
-            Math.max(3, ts * 0.085),
-            hpRatio,
-            k.isVanguard ? 0x64e8ff : 0x52e87a,
-            false,
-          );
-        }
-        actor.hpBar.y = -targetH * 0.98;
-      } else {
-        actor.hpBar.visible = false;
+      if (ov && (hpRatio < 0.99 || k.isVanguard)) {
+        drewOverlay = true;
+        this.drawMiniHpBarAt(
+          ov,
+          k.x * ts + lungeX,
+          k.y * ts - targetH * 0.98,
+          ts * 0.62,
+          Math.max(3, ts * 0.085),
+          hpRatio,
+          k.isVanguard ? 0x64e8ff : 0x52e87a,
+          false,
+        );
       }
     }
 
@@ -3573,6 +3742,7 @@ export class GameRenderer {
         this.knightActors.delete(id);
       }
     }
+    return drewOverlay;
   }
 
   private createKnightActor(): KnightActor {
@@ -3601,10 +3771,7 @@ export class GameRenderer {
     flashSprite.tint = 0xffffff;
     flashSprite.visible = false;
 
-    const hpBar = new Graphics();
-    hpBar.visible = false;
-
-    container.addChild(shadow, auraGlow, auraRune, sprite, flashSprite, hpBar);
+    container.addChild(shadow, auraGlow, auraRune, sprite, flashSprite);
     return {
       container,
       shadow,
@@ -3612,9 +3779,7 @@ export class GameRenderer {
       auraGlow,
       sprite,
       flashSprite,
-      hpBar,
       lastFrame: '',
-      lastHpRatio: -1,
     };
   }
 
@@ -3622,10 +3787,12 @@ export class GameRenderer {
   // Layer 2: All 16 Enemies & 3 Epic Bosses
   // ---------------------------------------------------------------------------
 
-  private syncEnemies(engine: GameEngine, t: number): void {
-    if (!this.layer2Actors || !this.tex) return;
+  private syncEnemies(engine: GameEngine, t: number): boolean {
+    if (!this.layer2Actors || !this.tex) return false;
     const ts = this.tileSize;
     const seen = new Set<string>();
+    const ov = this.unitOverlayGfx;
+    let drewOverlay = false;
 
     for (const enemy of engine.enemies) {
       if (enemy.dead || enemy.reachedGate) continue;
@@ -4001,15 +4168,18 @@ export class GameRenderer {
         });
       }
 
-      // Status graphics (ice cage, Arcane Mark sigil, orbiting stun stars)
-      this.updateEnemyStatusVisuals(actor.statusGfx, enemy, targetH, spriteOffsetY, t);
+      // Batched status graphics & HP bar on shared unitOverlayGfx (zero per-enemy Graphics churn!)
+      if (ov) {
+        const ex = enemy.x * ts;
+        const ey = enemy.y * ts;
+        if (enemy.freezeTimer > 0 || enemy.markTimer > 0 || enemy.stunTimer > 0) {
+          drewOverlay = true;
+          this.drawEnemyStatusVisualsAt(ov, ex, ey, enemy, targetH, spriteOffsetY, t);
+        }
 
-      // Crisp mini health bar (always on bosses, shown when injured on normal enemies)
-      const hpRatio = clamp(enemy.hp / Math.max(1, enemy.maxHp), 0, 1);
-      if (enemy.isBoss || hpRatio < 0.995) {
-        actor.hpBar.visible = true;
-        if (Math.abs(hpRatio - actor.lastHpRatio) > 0.012 || actor.lastHpRatio < 0) {
-          actor.lastHpRatio = hpRatio;
+        const hpRatio = clamp(enemy.hp / Math.max(1, enemy.maxHp), 0, 1);
+        if (enemy.isBoss || hpRatio < 0.995) {
+          drewOverlay = true;
           const barW = enemy.isBoss ? ts * 1.25 : ts * Math.max(0.56, sizeMult * 0.66);
           const barH = enemy.isBoss ? Math.max(5, ts * 0.13) : Math.max(3, ts * 0.085);
           const fillCol = enemy.isBoss
@@ -4019,11 +4189,17 @@ export class GameRenderer {
               : hpRatio > 0.25
                 ? 0xff9800
                 : 0xff3d00;
-          this.drawMiniHpBar(actor.hpBar, barW, barH, hpRatio, fillCol, enemy.isBoss);
+          this.drawMiniHpBarAt(
+            ov,
+            ex,
+            ey + spriteOffsetY - targetH * (enemy.isBoss ? 0.96 : 0.95),
+            barW,
+            barH,
+            hpRatio,
+            fillCol,
+            enemy.isBoss,
+          );
         }
-        actor.hpBar.y = spriteOffsetY - targetH * (enemy.isBoss ? 0.96 : 0.95);
-      } else {
-        actor.hpBar.visible = false;
       }
     }
 
@@ -4035,6 +4211,7 @@ export class GameRenderer {
         this.enemyActors.delete(id);
       }
     }
+    return drewOverlay;
   }
 
   private createEnemyActor(enemy: EnemyInstance): EnemyActor {
@@ -4069,11 +4246,7 @@ export class GameRenderer {
     eliteCrown.anchor.set(0.5);
     eliteCrown.visible = false;
 
-    const statusGfx = new Graphics();
-    const hpBar = new Graphics();
-    hpBar.visible = false;
-
-    container.addChild(shadow, bossGlow, bossRune, sprite, flashSprite, eliteCrown, statusGfx, hpBar);
+    container.addChild(shadow, bossGlow, bossRune, sprite, flashSprite, eliteCrown);
     return {
       container,
       shadow,
@@ -4082,87 +4255,85 @@ export class GameRenderer {
       sprite,
       flashSprite,
       eliteCrown,
-      statusGfx,
-      hpBar,
       type: enemy.type,
       phase: Math.random() * Math.PI * 2,
       facing: 1,
-      lastHpRatio: -1,
       lastDustTime: 0,
       lastPoisonTime: 0,
       lastAmbientTime: 0,
     };
   }
 
-  private updateEnemyStatusVisuals(
+  private drawEnemyStatusVisualsAt(
     g: Graphics,
+    ox: number,
+    oy: number,
     enemy: EnemyInstance,
     targetH: number,
     offsetY: number,
     t: number,
   ): void {
-    const hasStatus =
-      enemy.freezeTimer > 0 || enemy.markTimer > 0 || enemy.stunTimer > 0;
-    if (!hasStatus) {
-      if (g.visible) {
-        g.clear();
-        g.visible = false;
-      }
-      return;
-    }
-
-    g.visible = true;
-    g.clear();
-
     // 1. Translucent crystalline diamond ice cage when Frozen
     if (enemy.freezeTimer > 0) {
-      const cy = offsetY - targetH * 0.45;
+      const cy = oy + offsetY - targetH * 0.45;
       const rx = targetH * 0.36;
       const ry = targetH * 0.46;
-      g.poly([0, cy - ry, rx, cy - ry * 0.15, rx * 0.72, cy + ry * 0.85, -rx * 0.72, cy + ry * 0.85, -rx, cy - ry * 0.15])
+      g.poly([
+        ox,
+        cy - ry,
+        ox + rx,
+        cy - ry * 0.15,
+        ox + rx * 0.72,
+        cy + ry * 0.85,
+        ox - rx * 0.72,
+        cy + ry * 0.85,
+        ox - rx,
+        cy - ry * 0.15,
+      ])
         .fill({ color: 0x80e8ff, alpha: 0.28 })
         .stroke({ width: 1.6, color: 0xe6fbff, alpha: 0.88 });
       // Inner crystal facet line
-      g.moveTo(0, cy - ry)
-        .lineTo(-rx * 0.2, cy + ry * 0.75)
+      g.moveTo(ox, cy - ry)
+        .lineTo(ox - rx * 0.2, cy + ry * 0.75)
         .stroke({ width: 1.1, color: 0xffffff, alpha: 0.65 });
     }
 
     // 2. Pulsing violet Arcane Mark diamond sigil overhead
     if (enemy.markTimer > 0) {
       const pulse = 1 + Math.sin(t * 7.5) * 0.14;
-      const my = offsetY - targetH * 1.12;
+      const my = oy + offsetY - targetH * 1.12;
       const r = Math.max(4, targetH * 0.13) * pulse;
-      g.poly([0, my - r, r * 0.82, my, 0, my + r, -r * 0.82, my])
+      g.poly([ox, my - r, ox + r * 0.82, my, ox, my + r, ox - r * 0.82, my])
         .fill({ color: 0xd08aff, alpha: 0.9 })
         .stroke({ width: 1.4, color: 0xffffff, alpha: 0.9 });
     }
 
     // 3. Orbiting golden stun stars above head
     if (enemy.stunTimer > 0) {
-      const sy = offsetY - targetH * 1.04;
+      const sy = oy + offsetY - targetH * 1.04;
       const rx = targetH * 0.28;
       const ry = targetH * 0.1;
       for (let i = 0; i < 3; i++) {
         const a = t * 6.5 + (i * Math.PI * 2) / 3;
-        const sx = Math.cos(a) * rx;
+        const sx = ox + Math.cos(a) * rx;
         const py = sy + Math.sin(a) * ry;
         g.circle(sx, py, Math.max(2, targetH * 0.055)).fill({ color: 0xffe45e, alpha: 0.95 });
       }
     }
   }
 
-  private drawMiniHpBar(
+  private drawMiniHpBarAt(
     g: Graphics,
+    cx: number,
+    cy: number,
     width: number,
     height: number,
     ratio: number,
     fillColor: number,
     isBoss: boolean,
   ): void {
-    g.clear();
-    const x = -width / 2;
-    const y = -height / 2;
+    const x = cx - width / 2;
+    const y = cy - height / 2;
     // Crisp dark border + background
     g.roundRect(x - 1, y - 1, width + 2, height + 2, 2.5)
       .fill({ color: 0x090c12, alpha: 0.92 })
@@ -4850,8 +5021,13 @@ export class GameRenderer {
     if (!this.layer6Ui) return;
     const ts = this.tileSize;
     const seen = new Set<string>();
+    const maxTexts = this.dpr > 1.5 || this.cssWidth < 600 ? 14 : 28;
+    const list =
+      engine.floatingTexts.length > maxTexts
+        ? engine.floatingTexts.slice(engine.floatingTexts.length - maxTexts)
+        : engine.floatingTexts;
 
-    for (const ft of engine.floatingTexts) {
+    for (const ft of list) {
       seen.add(ft.id);
       let label = this.floatingTextPool.get(ft.id);
       if (!label) {

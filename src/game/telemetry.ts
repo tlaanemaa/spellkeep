@@ -13,7 +13,7 @@ export interface TelemetryEvent {
   [key: string]: unknown;
 }
 
-const APP_BUILD = '2.1.0';
+const APP_BUILD = '2.1.1';
 const ENDPOINT = './api/logs';
 const FLUSH_INTERVAL_MS = 12_000;
 const MAX_BATCH_SIZE = 12;

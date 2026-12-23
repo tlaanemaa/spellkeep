@@ -38,6 +38,7 @@ const TOWER_HOTKEYS: readonly TowerType[] = [
 interface SpellkeepDebugHandle {
   getEngine: () => GameEngine | null;
   getBoardRect: () => { x: number; y: number; width: number; height: number; tileSize: number };
+  getDiagnostics: () => Record<string, unknown>;
   getState: () => {
     screen: 'title' | 'game';
     paused: boolean;
@@ -533,9 +534,11 @@ class SpellkeepApp {
   // ---------------------------------------------------------------------------
 
   private bindCanvasEvents(): void {
-    const canvas = this.hud.canvas;
+    // Delegate on stageEl so pointer controls survive a WebGL context-loss canvas swap seamlessly
+    const stage = this.hud.stageEl;
 
-    canvas.addEventListener('pointerdown', (e) => {
+    stage.addEventListener('pointerdown', (e) => {
+      if (e.target !== this.renderer.getCanvas()) return;
       if (this.screen !== 'game' || !this.engine || this.paused) return;
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       this.sound.unlock();
@@ -550,9 +553,9 @@ class SpellkeepApp {
       }
     });
 
-    canvas.addEventListener('pointermove', (e) => {
+    stage.addEventListener('pointermove', (e) => {
       if (this.screen !== 'game' || !this.engine) return;
-      if (e.pointerType === 'mouse') {
+      if (e.pointerType === 'mouse' && e.target === this.renderer.getCanvas()) {
         this.hoverTile = this.renderer.screenToTile(e.clientX, e.clientY);
       }
       if (this.activeSpell) {
@@ -560,14 +563,14 @@ class SpellkeepApp {
       }
     });
 
-    canvas.addEventListener('pointerleave', () => {
+    stage.addEventListener('pointerleave', () => {
       this.hoverTile = null;
       if (this.activePointerId === null) {
         this.spellPreviewPos = null;
       }
     });
 
-    canvas.addEventListener('pointerup', (e) => {
+    stage.addEventListener('pointerup', (e) => {
       if (this.activePointerId !== e.pointerId) return;
       const down = this.pointerDownPos;
       this.activePointerId = null;
@@ -590,7 +593,7 @@ class SpellkeepApp {
       this.handleCanvasTap(e.clientX, e.clientY);
     });
 
-    canvas.addEventListener('pointercancel', () => {
+    stage.addEventListener('pointercancel', () => {
       this.activePointerId = null;
       this.pointerDownPos = null;
     });
@@ -1044,6 +1047,7 @@ class SpellkeepApp {
     window.__SPELLKEEP__ = {
       getEngine: () => this.engine,
       getBoardRect: () => this.renderer.getBoardRect(),
+      getDiagnostics: () => this.renderer.getDiagnostics(this.engine),
       getState: () => ({
         screen: this.screen,
         paused: this.paused,
