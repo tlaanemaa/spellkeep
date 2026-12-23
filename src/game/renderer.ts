@@ -437,10 +437,13 @@ export class GameRenderer {
   private craterContainer: Container | null = null;
   private craterSprites: Sprite[] = [];
   private hazardGfx: Graphics | null = null;
+  private hazardGfxHasContent = false;
   private overlayGfx: Graphics | null = null;
   private symbiosisGfx: Graphics | null = null;
+  private symbiosisGfxHasContent = false;
   private symbiosisBeadPool: Sprite[] = [];
   private symbiosisFlares: SymbiosisFlare[] = [];
+  private contextLost = false;
 
   // Layer 2: Y-Sorted 2.5D Living World
   private layer2Actors: Container | null = null;
@@ -526,6 +529,26 @@ export class GameRenderer {
     const initialDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     this.updateLayoutMetrics(w, h, initialDpr);
     this.initAmbientData();
+
+    // Handle iOS Safari / WebKit WebGL context loss & restoration cleanly
+    this.canvas.addEventListener(
+      'webglcontextlost',
+      (e) => {
+        e.preventDefault();
+        this.contextLost = true;
+      },
+      false,
+    );
+    this.canvas.addEventListener(
+      'webglcontextrestored',
+      () => {
+        this.contextLost = false;
+        this.terrainDirty = true;
+        this.staticWorldDirty = true;
+        this.backdropDirty = true;
+      },
+      false,
+    );
 
     this.readyPromise = this.initPixi();
   }
@@ -621,7 +644,6 @@ export class GameRenderer {
     this.hazardGfx = new Graphics();
     this.overlayGfx = new Graphics();
     this.symbiosisGfx = new Graphics();
-    this.symbiosisGfx.blendMode = 'add';
     this.symbiosisBeadPool = [];
     this.layer1Decals.addChild(this.craterContainer, this.hazardGfx, this.overlayGfx, this.symbiosisGfx);
     for (let i = 0; i < 48; i++) {
@@ -1999,7 +2021,7 @@ export class GameRenderer {
       this.setMap(engine.map, engine.biomeConfig);
     }
 
-    if (!this.ready || !this.app || !this.worldContainer || !this.tex) {
+    if (!this.ready || this.contextLost || !this.app || !this.worldContainer || !this.tex) {
       return;
     }
 
@@ -2106,8 +2128,15 @@ export class GameRenderer {
   private renderHazards(engine: GameEngine, t: number): void {
     if (!this.hazardGfx) return;
     const g = this.hazardGfx;
+    if (engine.hazards.length === 0) {
+      if (this.hazardGfxHasContent) {
+        g.clear();
+        this.hazardGfxHasContent = false;
+      }
+      return;
+    }
     g.clear();
-    if (engine.hazards.length === 0) return;
+    this.hazardGfxHasContent = true;
 
     const ts = this.tileSize;
     const emitSparks = t - this.lastHazardSparkTime > 0.09;
@@ -2452,7 +2481,34 @@ export class GameRenderer {
   ): void {
     if (!this.symbiosisGfx) return;
     const g = this.symbiosisGfx;
+
+    const links = engine.getActiveSymbiosisLinks();
+    const previewMatches =
+      overlay.placementMode &&
+      overlay.previewTile &&
+      engine.canBuild(overlay.previewTile.col, overlay.previewTile.row)
+        ? engine.previewSymbiosisAt(
+            overlay.placementMode,
+            overlay.previewTile.col,
+            overlay.previewTile.row,
+          )
+        : [];
+    const hasAny =
+      links.length > 0 || previewMatches.length > 0 || this.symbiosisFlares.length > 0;
+
+    if (!hasAny) {
+      if (this.symbiosisGfxHasContent) {
+        g.clear();
+        this.symbiosisGfxHasContent = false;
+        for (let i = 0; i < this.symbiosisBeadPool.length; i++) {
+          this.symbiosisBeadPool[i].visible = false;
+        }
+      }
+      return;
+    }
+
     g.clear();
+    this.symbiosisGfxHasContent = true;
     const ts = this.tileSize;
     let beadIdx = 0;
 
@@ -2475,15 +2531,15 @@ export class GameRenderer {
       const cx = mx + (-dy / dist) * bend;
       const cy = my + (dx / dist) * bend;
 
-      // Soft outer additive glow arc
+      // Soft outer luminous glow arc
       g.moveTo(x1, y1)
         .quadraticCurveTo(cx, cy, x2, y2)
-        .stroke({ width: 2.2 + intensity * 4.2, color, alpha: 0.14 + intensity * 0.34, cap: 'round' });
+        .stroke({ width: 2.6 + intensity * 4.4, color, alpha: 0.22 + intensity * 0.42, cap: 'round' });
 
       // Crisp bright energy filament
       g.moveTo(x1, y1)
         .quadraticCurveTo(cx, cy, x2, y2)
-        .stroke({ width: 1.0 + intensity * 1.4, color: 0xffffff, alpha: 0.12 + intensity * 0.58, cap: 'round' });
+        .stroke({ width: 1.1 + intensity * 1.4, color: 0xffffff, alpha: 0.24 + intensity * 0.62, cap: 'round' });
 
       // Flowing glowing energy beads travelling along the Bezier tether
       for (let b = 0; b < beadCount && beadIdx < this.symbiosisBeadPool.length; b++) {
@@ -2503,7 +2559,6 @@ export class GameRenderer {
     };
 
     // 1. Active Symbiosis Links on battlefield
-    const links = engine.getActiveSymbiosisLinks();
     for (let i = 0; i < links.length; i++) {
       const link = links[i];
       const ta = engine.getTowerById(link.towerAId);
@@ -2519,27 +2574,24 @@ export class GameRenderer {
       const col = hexToNumber(link.color, 0x67e8f9);
 
       const pulse = 0.5 + 0.5 * Math.sin(t * 3.2 + i * 1.1);
-      const intensity = isSelected ? 0.85 + pulse * 0.15 : 0.16 + pulse * 0.08;
+      const intensity = isSelected ? 0.85 + pulse * 0.15 : 0.18 + pulse * 0.08;
       drawCurvedLink(x1, y1, x2, y2, col, intensity, isSelected ? 3 : 1, i);
     }
 
     // 2. Live Preview Symbiosis Tethers while placing a tower!
-    if (overlay.placementMode && overlay.previewTile) {
+    if (previewMatches.length > 0 && overlay.previewTile) {
       const { col, row } = overlay.previewTile;
-      if (engine.canBuild(col, row)) {
-        const matches = engine.previewSymbiosisAt(overlay.placementMode, col, row);
-        const px = (col + 0.5) * ts;
-        const py = (row + 0.55) * ts;
-        const pulse = 0.65 + 0.35 * Math.sin(t * 6.5);
-        for (let i = 0; i < matches.length; i++) {
-          const m = matches[i];
-          const tx = (m.partnerCol + 0.5) * ts;
-          const ty = (m.partnerRow + 0.55) * ts;
-          const c = hexToNumber(m.def.color, 0xffe082);
-          drawCurvedLink(px, py, tx, ty, c, 0.72 + pulse * 0.28, 3, i + 7);
-          // Highlight partner tower ring
-          g.circle(tx, ty, ts * 0.42).stroke({ width: 2.2, color: c, alpha: 0.75 * pulse });
-        }
+      const px = (col + 0.5) * ts;
+      const py = (row + 0.55) * ts;
+      const pulse = 0.65 + 0.35 * Math.sin(t * 6.5);
+      for (let i = 0; i < previewMatches.length; i++) {
+        const m = previewMatches[i];
+        const tx = (m.partnerCol + 0.5) * ts;
+        const ty = (m.partnerRow + 0.55) * ts;
+        const c = hexToNumber(m.def.color, 0xffe082);
+        drawCurvedLink(px, py, tx, ty, c, 0.72 + pulse * 0.28, 3, i + 7);
+        // Highlight partner tower ring
+        g.circle(tx, ty, ts * 0.42).stroke({ width: 2.2, color: c, alpha: 0.75 * pulse });
       }
     }
 

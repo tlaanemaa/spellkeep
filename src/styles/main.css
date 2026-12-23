@@ -502,6 +502,10 @@ button:disabled {
   animation: pulse-gold 2s ease-in-out infinite;
 }
 
+.send-wave-btn > * {
+  pointer-events: none;
+}
+
 .send-wave-btn:hover {
   filter: brightness(1.07);
 }
@@ -1105,7 +1109,8 @@ button:disabled {
    Responsive Portrait Variants (Compact Phones & Portrait Tablets)
    ============================================================================ */
 
-/* Portrait phones: anchor Wave Banner & Boss Bar in the dedicated thumb-zone strip below the board */
+/* Portrait phones: anchor Wave Banner & Boss Bar in the dedicated thumb-zone strip below the board;
+   keep Hint Pill at top so it NEVER covers the Wave Banner or SEND WAVE button */
 @media (orientation: portrait) {
   .wave-banner {
     top: auto;
@@ -1118,8 +1123,8 @@ button:disabled {
   }
 
   .hint-pill {
-    top: auto;
-    bottom: 10px;
+    top: 8px;
+    bottom: auto;
   }
 }
 
@@ -1523,11 +1528,12 @@ button:disabled {
   font-size: clamp(28px, 8vw, 38px);
   font-weight: 800;
   letter-spacing: 0.12em;
-  background: linear-gradient(180deg, #fff4cf 0%, #e5b74f 52%, #b07a24 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.65));
+  color: #f4d378;
+  text-shadow:
+    0 1px 0 #fff3c4,
+    0 2px 0 #b88424,
+    0 4px 12px rgba(0, 0, 0, 0.78),
+    0 0 22px rgba(243, 210, 122, 0.28);
 }
 
 .title-tagline {
@@ -2680,8 +2686,11 @@ button:disabled {
   font-size: 10px;
   font-weight: 800;
   color: #f8fafc;
+  background: rgba(24, 38, 62, 0.94);
   background: color-mix(in srgb, var(--sym-color, #67e8f9) 24%, rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(103, 232, 249, 0.65);
   border: 1px solid color-mix(in srgb, var(--sym-color, #67e8f9) 68%, transparent);
+  box-shadow: 0 0 10px rgba(103, 232, 249, 0.25);
   box-shadow: 0 0 10px color-mix(in srgb, var(--sym-color, #67e8f9) 28%, transparent);
 }
 
@@ -2745,7 +2754,9 @@ button:disabled {
   font-size: 9.5px;
   font-weight: 800;
   color: #f8fafc;
+  background: rgba(24, 38, 62, 0.94);
   background: color-mix(in srgb, var(--sym-color, #67e8f9) 24%, rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(103, 232, 249, 0.6);
   border: 1px solid color-mix(in srgb, var(--sym-color, #67e8f9) 62%, transparent);
 }
 
@@ -2889,6 +2900,7 @@ button:disabled {
   padding: 10px 11px;
   border-radius: 12px;
   background: linear-gradient(180deg, rgba(24, 34, 56, 0.9) 0%, rgba(15, 22, 38, 0.95) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.26);
   border: 1px solid color-mix(in srgb, var(--sym-color, #67e8f9) 36%, rgba(148, 163, 184, 0.2));
   border-left: 3px solid var(--sym-color, #67e8f9);
   display: flex;
@@ -2897,7 +2909,9 @@ button:disabled {
 }
 
 .symbiosis-card.is-active {
+  box-shadow: 0 0 18px rgba(103, 232, 249, 0.22);
   box-shadow: 0 0 18px color-mix(in srgb, var(--sym-color, #67e8f9) 25%, transparent);
+  border-color: rgba(103, 232, 249, 0.68);
   border-color: color-mix(in srgb, var(--sym-color, #67e8f9) 70%, transparent);
 }
 
@@ -2922,6 +2936,7 @@ button:disabled {
   align-items: center;
   justify-content: center;
   background: rgba(10, 15, 26, 0.9);
+  border: 1px solid rgba(103, 232, 249, 0.42);
   border: 1px solid color-mix(in srgb, var(--sym-color, #67e8f9) 42%, transparent);
 }
 

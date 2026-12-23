@@ -54,8 +54,9 @@ export class SoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || ctx.state !== 'running') return;
 
-    for (const ev of events) {
-      switch (ev.type) {
+    try {
+      for (const ev of events) {
+        switch (ev.type) {
         case 'hit':
           if (this.canPlay('hit', 65)) this.synthHit();
           break;
@@ -137,10 +138,13 @@ export class SoundEngine {
         case 'victory':
           if (this.canPlay('victory', 300)) this.synthVictory();
           break;
-        case 'defeat':
-          if (this.canPlay('defeat', 300)) this.synthDefeat();
-          break;
+          case 'defeat':
+            if (this.canPlay('defeat', 300)) this.synthDefeat();
+            break;
+        }
       }
+    } catch {
+      // Never let a WebAudio platform quirk interrupt gameplay
     }
   }
 

@@ -93,6 +93,7 @@ class SpellkeepApp {
   private recordedVictory = false;
   private recordedDefeat = false;
   private lastFrameTime = performance.now();
+  private loopErrorLogged = false;
   private stageWidth = 0;
   private stageHeight = 0;
 
@@ -147,7 +148,7 @@ class SpellkeepApp {
     this.resizeCanvas();
     this.syncHud();
 
-    requestAnimationFrame((now) => this.loop(now));
+    requestAnimationFrame(() => this.loop());
   }
 
   // ---------------------------------------------------------------------------
@@ -284,6 +285,9 @@ class SpellkeepApp {
 
   private sendWave(): void {
     if (!this.engine || this.screen !== 'game') return;
+    if (!this.hud.isCodexOpen()) {
+      this.paused = false;
+    }
     this.sound.unlock();
     if (this.engine.startNextWave()) {
       this.flushVisualEvents();
@@ -811,7 +815,11 @@ class SpellkeepApp {
   // Main Loop
   // ---------------------------------------------------------------------------
 
-  private loop(now: number): void {
+  private loop(): void {
+    // Always schedule next frame first so a transient rendering/audio error can never freeze the game loop
+    requestAnimationFrame(() => this.loop());
+
+    const now = performance.now();
     const rawDt = Math.max(0, Math.min(0.1, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
@@ -823,18 +831,38 @@ class SpellkeepApp {
         this.engine.phase === 'victory' ||
         this.engine.phase === 'defeat';
 
-      if (!simPaused) {
-        this.engine.update(rawDt * this.speed);
-        this.flushVisualEvents();
-        this.checkPhaseTransitions();
+      try {
+        if (!simPaused) {
+          this.engine.update(rawDt * this.speed);
+          this.flushVisualEvents();
+          this.checkPhaseTransitions();
+        }
+      } catch (err) {
+        if (!this.loopErrorLogged) {
+          this.loopErrorLogged = true;
+          console.error('[Spellkeep] Simulation step error:', err);
+        }
       }
 
-      this.renderer.updateEffects(rawDt);
-      this.renderer.render(this.engine, this.getOverlayState());
-      this.syncHud();
-    }
+      try {
+        this.renderer.updateEffects(rawDt);
+        this.renderer.render(this.engine, this.getOverlayState());
+      } catch (err) {
+        if (!this.loopErrorLogged) {
+          this.loopErrorLogged = true;
+          console.error('[Spellkeep] Render frame error:', err);
+        }
+      }
 
-    requestAnimationFrame((t) => this.loop(t));
+      try {
+        this.syncHud();
+      } catch (err) {
+        if (!this.loopErrorLogged) {
+          this.loopErrorLogged = true;
+          console.error('[Spellkeep] HUD sync error:', err);
+        }
+      }
+    }
   }
 
   private flushVisualEvents(): void {

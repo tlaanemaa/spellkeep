@@ -523,34 +523,45 @@ export class HudController {
       </div>
     `;
 
-    // Wire events
+    // Wire events (update selections in-place so the title hero, crest, and animations never flicker)
     this.titleOverlay.querySelector('#btn-resume-run')?.addEventListener('click', () => {
       this.callbacks.onResumeSavedRun();
     });
 
-    this.titleOverlay.querySelectorAll<HTMLButtonElement>('.biome-card').forEach((card) => {
+    const seedInput = this.titleOverlay.querySelector<HTMLInputElement>('#title-seed-input');
+    const diffChip = this.titleOverlay.querySelector<HTMLElement>('.diff-summary-chip');
+    const biomeCards = this.titleOverlay.querySelectorAll<HTMLButtonElement>('.biome-card');
+    const diffCards = this.titleOverlay.querySelectorAll<HTMLButtonElement>('.diff-pill-card');
+
+    biomeCards.forEach((card) => {
       card.addEventListener('click', () => {
         const biome = card.dataset.biome as BiomeId;
         if (biome && biome !== this.selectedBiome) {
           this.selectedBiome = biome;
           this.seedInputValue = generateReadableSeed(biome);
-          this.renderTitleScreen();
+          biomeCards.forEach((c) => c.classList.toggle('selected', c.dataset.biome === biome));
+          if (seedInput) {
+            seedInput.value = this.seedInputValue;
+          }
         }
       });
     });
 
-    this.titleOverlay.querySelectorAll<HTMLButtonElement>('.diff-pill-card').forEach((card) => {
+    diffCards.forEach((card) => {
       card.addEventListener('click', () => {
         const diff = card.dataset.difficulty as DifficultyId;
         if (diff && diff !== this.selectedDifficulty) {
           this.selectedDifficulty = diff;
           this.callbacks.onSelectDifficulty(diff);
-          this.renderTitleScreen();
+          diffCards.forEach((c) => c.classList.toggle('selected', c.dataset.difficulty === diff));
+          const cfg = DIFFICULTIES[diff];
+          if (diffChip && cfg) {
+            diffChip.textContent = `${cfg.startingLives} Lives · ${cfg.startingGold}g · ${Math.round(cfg.enemyHpMult * 100)}% HP`;
+          }
         }
       });
     });
 
-    const seedInput = this.titleOverlay.querySelector<HTMLInputElement>('#title-seed-input');
     seedInput?.addEventListener('input', () => {
       this.seedInputValue = seedInput.value.toUpperCase();
     });
@@ -734,7 +745,9 @@ export class HudController {
             </div>
             <div class="wave-threat-row">${tagsHtml}</div>
           </div>
-          <button type="button" class="send-wave-btn" id="btn-send-wave"></button>
+          <button type="button" class="send-wave-btn" id="btn-send-wave">
+            ${getIcon('play')}<span class="send-wave-label"></span><span class="wave-countdown tabular hidden"></span>
+          </button>
         </div>
         <div class="wave-threat-row">${enemiesHtml}</div>
       `;
@@ -747,14 +760,23 @@ export class HudController {
     const btnSig = `${nextWaveNum}:${bonus.gold}:${secs}`;
     if (btnSig !== this.lastWaveBtnSig) {
       this.lastWaveBtnSig = btnSig;
-      const sendBtn = this.waveBanner.querySelector<HTMLButtonElement>('#btn-send-wave');
-      if (sendBtn) {
+      const labelEl = this.waveBanner.querySelector<HTMLElement>('.send-wave-label');
+      const timerEl = this.waveBanner.querySelector<HTMLElement>('.wave-countdown');
+      if (labelEl) {
         if (engine.wave === 0) {
-          sendBtn.innerHTML = `${getIcon('play')}<span>SEND WAVE 1</span>`;
+          labelEl.textContent = 'SEND WAVE 1';
         } else {
           const bonusStr = bonus.gold > 0 ? ` (+${bonus.gold}g)` : '';
-          const timerStr = secs > 0 ? `<span class="wave-countdown tabular">${secs}s</span>` : '';
-          sendBtn.innerHTML = `${getIcon('play')}<span>SEND${bonusStr}</span>${timerStr}`;
+          labelEl.textContent = `SEND${bonusStr}`;
+        }
+      }
+      if (timerEl) {
+        if (engine.wave > 0 && secs > 0) {
+          timerEl.textContent = `${secs}s`;
+          timerEl.classList.remove('hidden');
+        } else {
+          timerEl.textContent = '';
+          timerEl.classList.add('hidden');
         }
       }
     }
