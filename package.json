@@ -11,8 +11,13 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "jpeg-js": "^0.4.4",
+    "pngjs": "^7.0.0",
     "typescript": "^5.7.3",
     "vite": "^6.2.0",
     "vitest": "^3.0.9"
+  },
+  "dependencies": {
+    "pixi.js": "^8.24.0"
   }
 }
