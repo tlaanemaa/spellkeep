@@ -11,6 +11,7 @@ import {
   saveActiveRun,
   saveSettings,
 } from './game/storage.ts';
+import { telemetry } from './game/telemetry.ts';
 import {
   type BiomeId,
   type DifficultyId,
@@ -93,7 +94,6 @@ class SpellkeepApp {
   private recordedVictory = false;
   private recordedDefeat = false;
   private lastFrameTime = performance.now();
-  private loopErrorLogged = false;
   private stageWidth = 0;
   private stageHeight = 0;
 
@@ -102,6 +102,8 @@ class SpellkeepApp {
   private pointerDownPos: { x: number; y: number } | null = null;
 
   constructor(root: HTMLElement) {
+    telemetry.install();
+
     const settings = loadSettings();
     this.speed = settings.speed;
     this.soundMuted = settings.soundMuted;
@@ -133,6 +135,7 @@ class SpellkeepApp {
       onContinueEndless: () => this.continueEndless(),
       onRestartSeed: () => this.restartCurrentSeed(),
       onReturnToTitle: () => this.returnToTitle(),
+      onSendDebugSnapshot: () => this.sendDebugSnapshot(),
     });
 
     this.renderer = new GameRenderer(this.hud.canvas);
@@ -178,6 +181,12 @@ class SpellkeepApp {
     this.resizeCanvas();
     this.persistRun();
     this.syncHud();
+
+    telemetry.log('run_start', `New run: ${biome} (${chosenDifficulty}) seed ${seed}`, 'info', {
+      biome,
+      difficulty: chosenDifficulty,
+      seed,
+    });
   }
 
   private resumeSavedRun(): void {
@@ -205,6 +214,21 @@ class SpellkeepApp {
     this.hud.hideTitleScreen();
     this.resizeCanvas();
     this.syncHud();
+
+    telemetry.log(
+      'run_resume',
+      `Resumed run: ${this.engine.biome} W${this.engine.wave} (${this.engine.phase})`,
+      'info',
+      {
+        biome: this.engine.biome,
+        difficulty: this.engine.difficulty,
+        seed: this.engine.seed,
+        wave: this.engine.wave,
+        phase: this.engine.phase,
+        towers: this.engine.towers.length,
+        enemies: this.engine.enemies.length,
+      },
+    );
   }
 
   private restartCurrentSeed(): void {
@@ -283,6 +307,25 @@ class SpellkeepApp {
     this.syncHud();
   }
 
+  private async sendDebugSnapshot(): Promise<{ ok: boolean; sessionId: string }> {
+    const diag = this.renderer.getDiagnostics(this.engine);
+    telemetry.log(
+      'debug_snapshot',
+      `User debug snapshot (W${this.engine?.wave ?? 0}, ${this.engine?.phase ?? 'title'})`,
+      'warn',
+      {
+        ...diag,
+        screen: this.screen,
+        paused: this.paused,
+        speed: this.speed,
+        crumbs: telemetry.getRecentBreadcrumbs(16).join(' | '),
+      },
+      false,
+    );
+    const ok = await telemetry.flushNow();
+    return { ok, sessionId: telemetry.sessionId };
+  }
+
   private sendWave(): void {
     if (!this.engine || this.screen !== 'game') return;
     if (!this.hud.isCodexOpen()) {
@@ -293,6 +336,14 @@ class SpellkeepApp {
       this.flushVisualEvents();
       this.persistRun();
       this.syncHud();
+      telemetry.log('wave_start', `Wave ${this.engine.wave} started`, 'info', {
+        wave: this.engine.wave,
+        biome: this.engine.biome,
+        difficulty: this.engine.difficulty,
+        towers: this.engine.towers.length,
+        gold: Math.floor(this.engine.gold),
+        lives: this.engine.lives,
+      });
     } else {
       this.sound.playUiError();
     }
@@ -838,29 +889,54 @@ class SpellkeepApp {
           this.checkPhaseTransitions();
         }
       } catch (err) {
-        if (!this.loopErrorLogged) {
-          this.loopErrorLogged = true;
-          console.error('[Spellkeep] Simulation step error:', err);
-        }
+        telemetry.logDedup(
+          'loop_error',
+          `Simulation error: ${err instanceof Error ? err.message : String(err)}`,
+          'error',
+          5000,
+          {
+            stage: 'sim',
+            stack: err instanceof Error ? (err.stack ?? '').slice(0, 400) : '',
+            wave: this.engine.wave,
+            phase: this.engine.phase,
+          },
+          true,
+        );
       }
 
       try {
         this.renderer.updateEffects(rawDt);
         this.renderer.render(this.engine, this.getOverlayState());
+        this.renderer.checkRenderHealth(this.engine);
       } catch (err) {
-        if (!this.loopErrorLogged) {
-          this.loopErrorLogged = true;
-          console.error('[Spellkeep] Render frame error:', err);
-        }
+        telemetry.logDedup(
+          'loop_error',
+          `Render error: ${err instanceof Error ? err.message : String(err)}`,
+          'error',
+          5000,
+          {
+            stage: 'render',
+            stack: err instanceof Error ? (err.stack ?? '').slice(0, 400) : '',
+            ...this.renderer.getDiagnostics(this.engine),
+          },
+          true,
+        );
       }
 
       try {
         this.syncHud();
       } catch (err) {
-        if (!this.loopErrorLogged) {
-          this.loopErrorLogged = true;
-          console.error('[Spellkeep] HUD sync error:', err);
-        }
+        telemetry.logDedup(
+          'loop_error',
+          `HUD sync error: ${err instanceof Error ? err.message : String(err)}`,
+          'error',
+          5000,
+          {
+            stage: 'hud',
+            stack: err instanceof Error ? (err.stack ?? '').slice(0, 400) : '',
+          },
+          true,
+        );
       }
     }
   }
@@ -883,6 +959,12 @@ class SpellkeepApp {
     // Auto-save on wave completion, decree draft, victory
     if (prev === 'wave' && (current === 'prep' || current === 'decree_draft')) {
       this.persistRun();
+      telemetry.log('wave_clear', `Wave ${this.engine.wave} cleared`, 'info', {
+        wave: this.engine.wave,
+        lives: this.engine.lives,
+        towers: this.engine.towers.length,
+        kills: this.engine.stats.totalKills,
+      });
     }
 
     if (current === 'decree_draft') {

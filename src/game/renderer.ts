@@ -15,6 +15,7 @@ import { TOWERS } from './data/towers.ts';
 import type { GameEngine } from './engine.ts';
 import { bakeTerrainCanvas } from './render/terrainBaker.ts';
 import { createUtilityTextures, type UtilityTextures } from './render/textures.ts';
+import { telemetry } from './telemetry.ts';
 import {
   GRID_COLS,
   GRID_ROWS,
@@ -444,6 +445,9 @@ export class GameRenderer {
   private symbiosisBeadPool: Sprite[] = [];
   private symbiosisFlares: SymbiosisFlare[] = [];
   private contextLost = false;
+  private contextLostCount = 0;
+  private contextRestoredCount = 0;
+  private lastHealthCheckTime = 0;
 
   // Layer 2: Y-Sorted 2.5D Living World
   private layer2Actors: Container | null = null;
@@ -536,6 +540,21 @@ export class GameRenderer {
       (e) => {
         e.preventDefault();
         this.contextLost = true;
+        this.contextLostCount++;
+        telemetry.log(
+          'webgl_context_lost',
+          `WebGL context lost (#${this.contextLostCount})`,
+          'error',
+          {
+            lostCount: this.contextLostCount,
+            cssW: this.cssWidth,
+            cssH: this.cssHeight,
+            dpr: this.dpr,
+            canvasW: this.canvas.width,
+            canvasH: this.canvas.height,
+          },
+          true,
+        );
       },
       false,
     );
@@ -543,9 +562,25 @@ export class GameRenderer {
       'webglcontextrestored',
       () => {
         this.contextLost = false;
+        this.contextRestoredCount++;
+        // Re-upload sprite atlas & utility textures so models recover alongside terrain
+        if (this.sheet?.textureSource && !this.sheet.textureSource.destroyed) {
+          this.sheet.textureSource.update();
+        }
+        this.tex?.updateAll();
         this.terrainDirty = true;
         this.staticWorldDirty = true;
         this.backdropDirty = true;
+        telemetry.log(
+          'webgl_context_restored',
+          `WebGL context restored (#${this.contextRestoredCount})`,
+          'warn',
+          {
+            restoredCount: this.contextRestoredCount,
+            atlasValid: Boolean(this.sheet?.textureSource && !this.sheet.textureSource.destroyed),
+          },
+          true,
+        );
       },
       false,
     );
@@ -588,9 +623,10 @@ export class GameRenderer {
       }
       this.sheet = loaded;
 
-      // Ensure smooth downscaling for crisp 160px pixel art on 40–75px tiles
+      // Ensure smooth downscaling and prevent PixiJS v8 60s GCSystem from ever evicting our sprite atlas
       if (this.sheet?.textureSource) {
         this.sheet.textureSource.scaleMode = 'linear';
+        this.sheet.textureSource.autoGarbageCollect = false;
       }
 
       this.buildSceneGraph();
@@ -601,8 +637,49 @@ export class GameRenderer {
       this.staticWorldDirty = true;
       this.backdropDirty = true;
       this.ready = true;
+
+      const gl = this.getWebGLContext();
+      let glRenderer = '';
+      let glVersion = '';
+      let maxTexSize = 0;
+      if (gl) {
+        try {
+          glVersion = String(gl.getParameter(gl.VERSION) ?? '');
+          maxTexSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE) ?? 0);
+          const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+          glRenderer = dbg
+            ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '')
+            : String(gl.getParameter(gl.RENDERER) ?? '');
+        } catch {
+          // ignore restricted WebGL info
+        }
+      }
+      telemetry.log('webgl_init', 'PixiJS v8 renderer initialized', 'info', {
+        rendererType: app.renderer.name,
+        glVersion: glVersion.slice(0, 80),
+        glRenderer: glRenderer.slice(0, 80),
+        maxTexSize,
+        renderRes,
+        dpr: this.dpr,
+        cssW: this.cssWidth,
+        cssH: this.cssHeight,
+        atlasFrames: Object.keys(this.sheet?.textures ?? {}).length,
+        atlasW: this.sheet?.textureSource?.width ?? 0,
+        atlasH: this.sheet?.textureSource?.height ?? 0,
+      });
     } catch (err) {
       console.error('[GameRenderer] Failed to initialize PixiJS v8:', err);
+      telemetry.log(
+        'webgl_init_error',
+        err instanceof Error ? err.message : String(err),
+        'error',
+        {
+          cssW: this.cssWidth,
+          cssH: this.cssHeight,
+          dpr: this.dpr,
+        },
+        true,
+      );
     }
   }
 
@@ -955,6 +1032,173 @@ export class GameRenderer {
     // Clear managed dynamic actors so stale IDs from a previous run never linger
     this.clearDynamicActors();
     this.initAmbientData();
+  }
+
+  private getWebGLContext(): WebGLRenderingContext | WebGL2RenderingContext | null {
+    const r = this.app?.renderer as unknown as {
+      gl?: WebGLRenderingContext | WebGL2RenderingContext;
+    } | null;
+    return r?.gl ?? null;
+  }
+
+  getDiagnostics(engine: GameEngine | null): Record<string, unknown> {
+    const gl = this.getWebGLContext();
+    let glLost: boolean | null = null;
+    let glErr: number | null = null;
+    if (gl) {
+      try {
+        glLost = gl.isContextLost();
+        glErr = glLost ? -1 : gl.getError();
+      } catch {
+        glErr = -2;
+      }
+    }
+
+    const src = this.sheet?.textureSource;
+    const sampleEnemies = Array.from(this.enemyActors.entries())
+      .slice(0, 4)
+      .map(([id, a]) => ({
+        id,
+        t: a.type,
+        x: Math.round(a.container.x),
+        y: Math.round(a.container.y),
+        vis: a.container.visible && a.sprite.visible,
+        a: Number(a.sprite.alpha.toFixed(2)),
+        sx: Number(a.sprite.scale.x.toFixed(2)),
+        sy: Number(a.sprite.scale.y.toFixed(2)),
+        texW: a.sprite.texture?.width ?? 0,
+        texWhite: a.sprite.texture === Texture.WHITE,
+        texDead: Boolean(a.sprite.texture?.destroyed),
+      }));
+
+    const sampleTowers = Array.from(this.towerActors.entries())
+      .slice(0, 4)
+      .map(([id, a]) => ({
+        id,
+        x: Math.round(a.container.x),
+        y: Math.round(a.container.y),
+        vis: a.container.visible && a.sprite.visible,
+        sx: Number(a.sprite.scale.x.toFixed(2)),
+        texW: a.sprite.texture?.width ?? 0,
+        texWhite: a.sprite.texture === Texture.WHITE,
+        texDead: Boolean(a.sprite.texture?.destroyed),
+      }));
+
+    return {
+      ready: this.ready,
+      contextLost: this.contextLost,
+      lostCount: this.contextLostCount,
+      restoredCount: this.contextRestoredCount,
+      glLost,
+      glErr,
+      cssW: this.cssWidth,
+      cssH: this.cssHeight,
+      canvasW: this.canvas.width,
+      canvasH: this.canvas.height,
+      dpr: this.dpr,
+      tileSize: this.tileSize,
+      boardX: this.boardX,
+      boardY: this.boardY,
+      atlasW: src?.width ?? 0,
+      atlasH: src?.height ?? 0,
+      atlasDead: Boolean(src?.destroyed),
+      atlasGc: src?.autoGarbageCollect ?? null,
+      terrainDead: Boolean(this.terrainTexture?.destroyed),
+      worldVis: this.worldContainer?.visible ?? false,
+      l2Vis: this.layer2Actors?.visible ?? false,
+      l2Alpha: this.layer2Actors?.alpha ?? 0,
+      l2Children: this.layer2Actors?.children.length ?? 0,
+      towerActors: this.towerActors.size,
+      enemyActors: this.enemyActors.size,
+      knightActors: this.knightActors.size,
+      particles: this.particles.length,
+      wave: engine?.wave ?? -1,
+      phase: engine?.phase ?? 'none',
+      biome: engine?.biome ?? 'none',
+      difficulty: engine?.difficulty ?? 'none',
+      engTowers: engine?.towers.length ?? 0,
+      engEnemies: engine ? engine.enemies.filter((e) => !e.dead && !e.reachedGate).length : 0,
+      sampleEnemies: JSON.stringify(sampleEnemies),
+      sampleTowers: JSON.stringify(sampleTowers),
+    };
+  }
+
+  checkRenderHealth(engine: GameEngine | null): void {
+    if (!this.ready || !engine) return;
+    const now = performance.now();
+    if (now - this.lastHealthCheckTime < 3000) return;
+    this.lastHealthCheckTime = now;
+
+    const issues: string[] = [];
+    const gl = this.getWebGLContext();
+    if (gl) {
+      try {
+        if (gl.isContextLost()) {
+          issues.push('gl_context_lost');
+        } else {
+          const err = gl.getError();
+          if (err !== 0) {
+            issues.push(`gl_err_0x${err.toString(16)}`);
+          }
+        }
+      } catch {
+        issues.push('gl_query_threw');
+      }
+    }
+
+    const src = this.sheet?.textureSource;
+    if (!src || src.destroyed || src.width === 0) {
+      issues.push('atlas_source_invalid');
+    }
+
+    if (!this.layer2Actors || !this.layer2Actors.visible || this.layer2Actors.alpha <= 0) {
+      issues.push('layer2_hidden');
+    }
+
+    const activeEnemies = engine.enemies.filter((e) => !e.dead && !e.reachedGate).length;
+    if (activeEnemies > 0 && this.enemyActors.size === 0) {
+      issues.push(`missing_enemy_actors(${activeEnemies})`);
+    }
+    if (engine.towers.length > 0 && this.towerActors.size === 0) {
+      issues.push(`missing_tower_actors(${engine.towers.length})`);
+    }
+
+    for (const actor of this.enemyActors.values()) {
+      if (
+        actor.sprite.texture === Texture.WHITE ||
+        actor.sprite.texture?.destroyed ||
+        !Number.isFinite(actor.container.x) ||
+        !Number.isFinite(actor.sprite.scale.x) ||
+        actor.sprite.scale.y === 0
+      ) {
+        issues.push('bad_enemy_sprite');
+        break;
+      }
+    }
+
+    for (const actor of this.towerActors.values()) {
+      if (
+        actor.sprite.texture === Texture.WHITE ||
+        actor.sprite.texture?.destroyed ||
+        !Number.isFinite(actor.container.x) ||
+        !Number.isFinite(actor.sprite.scale.x) ||
+        actor.sprite.scale.y === 0
+      ) {
+        issues.push('bad_tower_sprite');
+        break;
+      }
+    }
+
+    if (issues.length > 0) {
+      telemetry.logDedup(
+        'render_anomaly',
+        `Render anomaly: ${issues.join(', ')}`,
+        'error',
+        10_000,
+        this.getDiagnostics(engine),
+        true,
+      );
+    }
   }
 
   getBoardRect(): { x: number; y: number; width: number; height: number; tileSize: number } {

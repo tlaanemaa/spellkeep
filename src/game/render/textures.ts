@@ -14,6 +14,7 @@ export interface UtilityTextures {
   star: Texture;
   lightShaft: Texture;
   crown: Texture;
+  updateAll(): void;
   destroy(): void;
 }
 
@@ -33,6 +34,7 @@ function makeCanvasTexture(
     resource: canvas,
     resolution: 1,
     scaleMode: 'linear',
+    autoGarbageCollect: false,
   });
   return new Texture({ source });
 }
@@ -396,6 +398,22 @@ export function createUtilityTextures(): UtilityTextures {
     ctx.restore();
   });
 
+  const all = [
+    glow,
+    shadow,
+    cloud,
+    ring,
+    spark,
+    smoke,
+    slash,
+    pillar,
+    rune,
+    crater,
+    star,
+    lightShaft,
+    crown,
+  ];
+
   return {
     glow,
     shadow,
@@ -410,20 +428,17 @@ export function createUtilityTextures(): UtilityTextures {
     star,
     lightShaft,
     crown,
+    updateAll() {
+      for (const t of all) {
+        if (!t.destroyed && t.source) {
+          t.source.update();
+        }
+      }
+    },
     destroy() {
-      glow.destroy(true);
-      shadow.destroy(true);
-      cloud.destroy(true);
-      ring.destroy(true);
-      spark.destroy(true);
-      smoke.destroy(true);
-      slash.destroy(true);
-      pillar.destroy(true);
-      rune.destroy(true);
-      crater.destroy(true);
-      star.destroy(true);
-      lightShaft.destroy(true);
-      crown.destroy(true);
+      for (const t of all) {
+        t.destroy(true);
+      }
     },
   };
 }

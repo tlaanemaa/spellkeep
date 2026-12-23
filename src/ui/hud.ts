@@ -7,6 +7,7 @@ import { getTowerTierStats, TOWER_LIST, TOWERS } from '../game/data/towers.ts';
 import type { GameEngine } from '../game/engine.ts';
 import { generateReadableSeed } from '../game/rng.ts';
 import type { HighScoresMap } from '../game/storage.ts';
+import { telemetry } from '../game/telemetry.ts';
 import {
   CAMPAIGN_WAVES,
   type BiomeId,
@@ -45,6 +46,7 @@ export interface HudCallbacks {
   onContinueEndless: () => void;
   onRestartSeed: () => void;
   onReturnToTitle: () => void;
+  onSendDebugSnapshot: () => Promise<{ ok: boolean; sessionId: string }>;
 }
 
 export interface HudInteractionState {
@@ -1464,6 +1466,18 @@ export class HudController {
             <span>Return to Title</span>
           </button>
         </div>
+
+        <div class="seed-copy-box">
+          <div>
+            <div style="font-size:10px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.06em">
+              Diagnostics · Session ${escapeHtml(telemetry.sessionId)}
+            </div>
+            <div style="font-size:11px;color:var(--text-muted)">Tap if sprites vanish or something glitches</div>
+          </div>
+          <button type="button" class="seed-copy-btn" id="btn-send-debug-snapshot">
+            <span>Send Log</span>
+          </button>
+        </div>
       `;
     } else if (this.codexTab === 'towers') {
       bodyHtml = TOWER_LIST.map((tw) => {
@@ -1608,6 +1622,32 @@ export class HudController {
     });
     this.codexBackdrop.querySelector('#btn-codex-title')?.addEventListener('click', () => {
       this.callbacks.onReturnToTitle();
+    });
+
+    const debugBtn = this.codexBackdrop.querySelector<HTMLButtonElement>('#btn-send-debug-snapshot');
+    debugBtn?.addEventListener('click', () => {
+      debugBtn.disabled = true;
+      debugBtn.innerHTML = '<span>Sending…</span>';
+      this.callbacks
+        .onSendDebugSnapshot()
+        .then(({ ok, sessionId }) => {
+          if (!debugBtn.isConnected) return;
+          debugBtn.innerHTML = ok
+            ? `${getIcon('check')}<span>Sent (${escapeHtml(sessionId)})</span>`
+            : '<span>Send Failed</span>';
+          window.setTimeout(() => {
+            if (debugBtn.isConnected) {
+              debugBtn.disabled = false;
+              debugBtn.innerHTML = '<span>Send Log</span>';
+            }
+          }, 2500);
+        })
+        .catch(() => {
+          if (debugBtn.isConnected) {
+            debugBtn.disabled = false;
+            debugBtn.innerHTML = '<span>Send Log</span>';
+          }
+        });
     });
 
     const copyBtn = this.codexBackdrop.querySelector<HTMLButtonElement>('#btn-copy-seed');
